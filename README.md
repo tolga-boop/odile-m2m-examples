@@ -4,6 +4,8 @@ Odile Direct lets an agent find a **participating** business by phone number, re
 
 ## Zero to a booked demo in a minute
 
+Quickest look, from a terminal: `npx -y github:tolga-boop/odile-cli#v0.1.1 lookup +15619166642` resolves a number to its business agent card (free; the [Odile CLI](https://github.com/tolga-boop/odile-cli)).
+
 Python 3.12+; no install or key needed for this one command:
 
 ```sh
