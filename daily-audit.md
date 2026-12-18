@@ -28,6 +28,14 @@ python3 skills/odile-m2m/scripts/daily_audit.py --preview https://example.com/
 
 The JavaScript example uses built-in SQLite. Tested on Node 26 and Bun 1.4.5. Python was tested on 3.12. The spending examples use a private local directory on a Unix host.
 
+## Already connected to Odile MCP?
+
+Use this prompt with the full or Direct connection.
+
+> Call get_m2m_network with no arguments. Read tools.website_comparison and show the fictional change. Explain which action to pause and what a live check would cost. Stop there. Do not sign a payment or contact the business.
+
+The free response shows a booking link replaced by a phone number. Pause the booking. A changed link cannot confirm availability. On the full connection, `get_agent_services` also includes this example under the Direct service. Both reads leave paid checks off. To use a real result, choose the signal below in your own job.
+
 ## Claude Code and AgentCash
 
 **In Claude Code** use the installed Odile plugin's `odile-m2m` skill. Try the prompt below after updating the plugin. Version 0.6.0 includes the free offline example. [Install Odile for Claude Code](https://github.com/tolga-boop/odile-claude-plugin#install) if needed.
