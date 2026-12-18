@@ -30,11 +30,30 @@ The JavaScript example uses built-in SQLite. Tested on Node 26 and Bun 1.4.5. Py
 
 ## Already connected to Odile MCP?
 
-Use this prompt with the full or Direct connection.
+Try this on either the [full](https://odilelabs.com/mcp) or [Direct](https://odilelabs.com/mcp/direct) connection.
+
+> Call audit_website with an empty object. Show me the fictional change and which action to pause. Use the free preview only. Stop before any paid call.
+
+The free preview checks no live site. It works without a wallet. Reconnect if the client cached an older tool list. You can also find the price through the existing service menu.
 
 > Call get_m2m_network with no arguments. Read tools.website_comparison and show the fictional change. Explain which action to pause and what a live check would cost. Stop there. Do not sign a payment or contact the business.
 
 The free response shows a booking link replaced by a phone number. Pause the booking. A changed link cannot confirm availability. On the full connection, `get_agent_services` also includes this example under the Direct service. Both reads leave paid checks off. To use a real result, choose the signal below in your own job.
+
+### From website research to a decision
+
+If a job already runs ClawFetch’s [site-audit prompt](https://github.com/clawfetch/clawfetch-mcp), retain the successful source response in the application. A changed booking route can matter before an agent promises a time. A content or SEO report alone cannot establish that a booking is available.
+
+1. Reuse the result your job already obtained. Check the approved URL, upstream status and completeness. The formatted output of `fetch_url` in ClawFetch MCP 0.4.3 drops fields the host needs. Stop if you only have that text, an error page or a blocked response. Never pay to retry a blocked lookup.
+2. A host that already has an owner-approved plan can compare booking access. The first eligible check sets a baseline. A later check can report a change. Count both payments when budgeting.
+3. Give the agent the safe summary. If `review` is true, pause the promise or booking and use an authorized availability check. Skip the paid audit when the original result is sufficient.
+
+[Run the four-day example on Node or Bun](js/test-direct-audit.mjs) with local fixtures. It feeds ClawFetch’s LangChain result through the host checks and exposes a read-only result. Actual payments in this exercise are zero.
+
+```sh
+npm ci --prefix js --ignore-scripts
+node js/test-direct-audit.mjs
+```
 
 ## Claude Code and AgentCash
 
@@ -126,6 +145,30 @@ const readOnlyTool = websiteAuditResult(result)
 
 For Vercel AI SDK, import `websiteAuditResult` from [js/daily-audit.ts](js/daily-audit.ts) and add `read_website_audit: websiteAuditResult(result)` to the tool map. See [both adapters in action](js/test-daily-integrations.mjs).
 
+### Use the Direct MCP connection
+
+**For the buyer’s application** · Use the current JavaScript helper in this repository. The older 0.6.0 Claude plugin still supports the offline example and AgentCash. This option uses your existing Base x402 client. It calls the hosted `audit_website` tool on Direct. You can continue using HTTP or AgentCash if your approved job already uses one of those paths. Pick one path per job and keep the original authorization file.
+
+For a new job only, the owner can select `wallet: 'odile-mcp'` in the one-time setup above. This example reacts to a settled Odile homepage check. The owner can instead choose `changed` for a successful ClawFetch page, `company` for a company result, or `daily` for one eligible check every 24 hours regardless of changes. Seven daily audits cost up to 1.75 USDC plus any separate research charges. This example stops at 0.50 USDC.
+
+```js
+// One-time owner approval only. Never run this from an agent or from the recurring job.
+approveAudit({ file, site: approvedHomepage, payer: publicBaseAddress,
+  firstDay: approvedFirstDay, days: 7, capCents: 50,
+  mode: 'sitecheck', wallet: 'odile-mcp' })
+```
+
+Call this from the existing host after a successful homepage check. **This can spend real USDC** within the approved limits. Keep the signer, private receipt and job file outside the model.
+
+```js
+import { runAudit } from './skills/odile-m2m/scripts/daily-audit.mjs'
+
+const summary = await runAudit({ file, client: approvedBaseClient, page: settledSitecheck })
+if (summary.status === 'review_required' || summary.review) pauseBooking()
+```
+
+The host requests an unsigned quote with `action: 'buy_0_25_usdc'` and the approved `site`. A generic x402 client can automatically pay that request. Use `{}` for the free preview. Only the guarded host signs and sends the second request in this example. It puts the payment in `_meta['x402/payment']` and any prior reference in `_meta['odilelabs.com/previous']`. The reply carries the receipt in `_meta['x402/payment-response']` and the next reference in `_meta['odilelabs.com/websiteComparison']`. The helper verifies the receipt, recomputes changes and keeps the reference private. If the reply is lost or unclear, check the original payment in your wallet before doing anything else.
+
 ### Use an existing AgentCash connection
 
 This optional **JavaScript** path uses an already connected, trusted [AgentCash 0.17.1](https://www.npmjs.com/package/agentcash/v/0.17.1) MCP client in your application. Keep the connection and the database outside the model. Use it **instead of** the direct signer snippets. No shell command, plugin install, session or URL grants permission to pay.
@@ -204,6 +247,7 @@ From the checkout root, use Node 26 or Bun 1.4.5 after installing the example de
 npm ci --prefix js --ignore-scripts
 node js/test-daily-integrations.mjs
 node js/test-agentcash.mjs
+node js/test-direct-audit.mjs
 node --test tests/daily-audit.test.mjs
 ```
 

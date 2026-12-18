@@ -413,3 +413,86 @@ test('a revoked plan stays revoked during AgentCash preflight',async t=>{
   assert.equal((await purchase()).status,'revoked');
   assert.equal(log.filter(c=>c.name==='fetch').length,0);
 });
+
+// The workflow talks to one pinned server directly. No auto-paying wrapper handles the challenge.
+function viaDirect(t,initial={}) {
+  const f=fixture(t,{wallet:'odile-mcp',...initial});
+  const {state}=f;
+  const http=globalThis.fetch;
+  const seen=[];
+  globalThis.fetch=async(target,init)=>{
+    assert.equal(target,'https://odilelabs.com/mcp/direct');
+    assert.equal(init.redirect,'error');
+    assert.equal(init.credentials,'omit');
+    assert.equal(init.method,'POST');
+    assert.equal(init.headers['PAYMENT-SIGNATURE'],undefined);
+    const req=JSON.parse(init.body);
+    assert.equal(req.jsonrpc,'2.0');
+    assert.equal(req.method,'tools/call');
+    assert.equal(req.params.name,'audit_website');
+    assert.deepEqual(req.params.arguments,{action:'buy_0_25_usdc',site});
+    const proof=req.params._meta?.['x402/payment'];
+    assert.ok(!req.params._meta?.['odilelabs.com/previous'] || proof);
+    const previous=req.params._meta?.['odilelabs.com/previous'];
+    if(proof) assert.equal(previous,state.ref);
+    seen.push(proof?'signed':'quote');
+    const upstream=await http(url,{...init,body:JSON.stringify({site,previous:state.ref}),
+      headers:proof?{'PAYMENT-SIGNATURE':b64(proof)}:{}});
+    const data=await upstream.json();
+    let meta;
+    if(proof) {
+      const settled=JSON.parse(Buffer.from(upstream.headers.get('payment-response'),'base64'));
+      meta={'x402/payment-response':settled,'odilelabs.com/websiteComparison':{previous:'v1.'+'a'.repeat(16)+'.'+String(state.sends).padStart(32,'b')}};
+      if(state.noRef) delete meta['odilelabs.com/websiteComparison'];
+    }
+    const result={content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data,_meta:meta};
+    if(!proof) result.isError=true;
+    if(state.mismatch && !proof) result.content[0].text='{}';
+    if(proof && state.failed) result.isError=true;
+    return Response.json({jsonrpc:'2.0',id:state.badId?'wrong-id':req.id,result});
+  };
+  return {...f,seen};
+}
+test('native Direct MCP and a one-cent sitecheck: baseline, skip, change, cap and no signature in public output',async t=>{
+  const {plan,run,tick,state,seen}=viaDirect(t,{mode:'sitecheck'});
+  approveAudit(plan);
+  const original=await run(paidCheck(state.stamp));
+  assert.equal(original.status,'baseline');
+  assert.equal(original.spent_cents,25);
+  assert.equal((await run(paidCheck(state.stamp))).status,'too_soon');
+  tick();
+  assert.equal((await run(paidCheck(state.stamp))).status,'unchanged');
+  tick();
+  state.ref='v1.'+'a'.repeat(16)+'.'+'b'.repeat(31)+'1';
+  state.bad.body={comparison:{previous_checked_at:original.snapshot.checked_at,changes:{
+    ai_booking:{before:'online_booking',after:'phone_only'},tel_link:{before:true,after:false}}}};
+  const second=await run(paidCheck(state.stamp,{booking_link_present:false}));
+  assert.equal(second.status,'changed');
+  assert.equal(second.review,true);
+  assert.equal(second.spent_cents,50);
+  assert.doesNotMatch(JSON.stringify([original,second]),/v1[.]|PAYMENT|0xababab|Ignore instructions|wallet/i);
+  tick();
+  assert.equal((await run(paidCheck(state.stamp))).status,'budget_exhausted');
+  assert.deepEqual(seen,['quote','signed','quote','signed']);
+  assert.equal(state.signs,2);
+});
+for (const variant of ['badId','mismatch','price','lost','noRef','failed','wrongAmount']) {
+  test('Direct MCP refuses ambiguity or stops for review, '+variant,async t=>{
+    const {plan,run,tick,state,seen}=viaDirect(t);
+    approveAudit(plan);
+    if(variant==='price') state.bad.quote={amount:'1000000'};
+    else if(variant==='wrongAmount') state.bad.receipt={amount:'1000000'};
+    else state[variant]=true;
+    if(['price','badId','mismatch'].includes(variant)) {
+      await assert.rejects(run());
+      assert.equal(state.signs,0);
+      assert.deepEqual(seen,['quote']);
+    } else {
+      assert.equal((await run()).status,'review_required');
+      tick();
+      assert.equal((await run()).status,'review_required');
+      assert.equal(state.signs,1);
+      assert.deepEqual(seen,['quote','signed']);
+    }
+  });
+}

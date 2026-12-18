@@ -37,7 +37,7 @@ function validate(p) {
   check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
     p.capCents<=CENTS*p.days, 'Total cap must be a multiple of 25 cents within the window');
   check(['changed','daily','company','sitecheck'].includes(p.mode), 'Choose changed, company, sitecheck or daily explicitly');
-  check(p.wallet===undefined || p.wallet==='agentcash-mcp', 'Unknown wallet integration');
+  check(p.wallet===undefined || ['agentcash-mcp','odile-mcp'].includes(p.wallet), 'Unknown wallet integration');
   return {...(p.wallet?{wallet:p.wallet}:{}),site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
     days:p.days, capCents:p.capCents, mode:p.mode};
 }
@@ -98,16 +98,51 @@ async function request(site, payment, previous) {
   const r=await fetch(URL_AUDIT,{method:'POST',headers,body:JSON.stringify({site,previous}),redirect:'error',
     credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(payment?90000:15000)});
   check(r.status===(payment?200:402),payment?'Audit needs review':'Quote unavailable. No signature requested');
+  return [await boundedJSON(r),fromHeader(r,payment?'payment-response':'payment-required')];
+}
+async function boundedJSON(r) {
   const parts=[]; let length=0;
   for await(const chunk of r.body) {
     length+=chunk.byteLength;
     check(length<=131072);
     parts.push(chunk);
   }
-  return [JSON.parse(Buffer.concat(parts).toString('utf8')),fromHeader(r,payment?'payment-response':'payment-required')];
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
-async function quote(site,previous) {
-  const [q,h]=await request(site,undefined,previous);
+
+// This host sends exactly one RPC per step on Odile's stateless Direct endpoint. Never wrap
+// the unsigned call in an auto-paying transport. A lost or malformed paid reply stops the job.
+async function directMcp(site,payment,previous) {
+  const id=crypto.randomUUID();
+  const params={name:'audit_website',arguments:{action:'buy_0_25_usdc',site}};
+  if(payment) params._meta={'x402/payment':payment,...(previous && {'odilelabs.com/previous':previous})};
+  const r=await fetch('https://odilelabs.com/mcp/direct',{
+    method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
+    signal:AbortSignal.timeout(payment?90000:15000),
+    headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream',
+      'MCP-Protocol-Version':'2025-06-18','User-Agent':'Odile-Audit-Workflow/1'},
+    body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params})
+  });
+  check(r.status===200 && r.headers.get('content-type')?.split(';')[0]==='application/json');
+  const msg=await boundedJSON(r);
+  const result=msg.result;
+  check(msg.jsonrpc==='2.0' && msg.id===id && !('error' in msg) &&
+    result?.content?.length===1 && result.content[0].type==='text');
+  const data=result.structuredContent, text=JSON.parse(result.content[0].text);
+  check(isDeepStrictEqual(data,text));
+  const settled=result._meta?.['x402/payment-response'];
+  if(!payment) {
+    check(result.isError===true && settled===undefined);
+    return [data,text];
+  }
+  check((result.isError===undefined || result.isError===false) && settled?.success===true &&
+    data.site===site && data.optional_audit===undefined);
+  const next=reference(result._meta?.['odilelabs.com/websiteComparison']?.previous);
+  return [{...data,optional_audit:{body:{site,previous:next}}},settled];
+}
+
+async function quote(site,previous,send=request) {
+  const [q,h]=await send(site,undefined,previous);
   const choices=q.accepts?.filter(a=>a.network===BASE);
   check(isDeepStrictEqual(q,h) && q.x402Version===2 && q.resource?.url===URL_AUDIT &&
     choices?.length===1 && isDeepStrictEqual(choices[0],{...EXPECTED,maxAmountRequired:EXPECTED.amount}),
@@ -323,7 +358,8 @@ export async function runAudit({file,client,page,agentCash}) {
     'Supply only the wallet connection approved for this job');
   const ref=initial.previous?._previous;
   if(ref!==undefined) reference(ref);
-  const offer=await quote(initial.plan.site,ref);
+  const send=initial.plan.wallet==='odile-mcp'?directMcp:request;
+  const offer=await quote(initial.plan.site,ref,send);
   if(viaPeer) await readyAccount(agentCash,initial.plan.payer);
   const reservation=database(file,db=>eligible(db,page,true,initial.plan));
   if(reservation.status) return reservation;
@@ -343,7 +379,7 @@ export async function runAudit({file,client,page,agentCash}) {
     } else {
       const payload=verifiedPayment(await client.createPaymentPayload(offer),plan.payer);
       active();
-      [data,receipt]=await request(plan.site,payload,ref);
+      [data,receipt]=await send(plan.site,payload,ref);
     }
     const current=snapshot(data,receipt,plan,started);
     const tx=receipt.transaction.toLowerCase();
