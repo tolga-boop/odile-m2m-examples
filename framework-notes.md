@@ -6,6 +6,8 @@ These invoke real framework tool objects locally, without asking a model to choo
 
 [Compare a booking path before acting](daily-audit.md). The Python and JS exercises use installed framework adapters, local HTTP fixtures and a fake signer. No payment or schedule. The paid host example requires owner approval and a separate x402 wallet.
 
+[Mercator](daily-audit.md#mercator) can quote the pair without charging a wallet. Run `node js/mercator-preview.mjs` for the fixed example. The existing-job reader uses a simulated paid response in the offline tests.
+
 ## Install and run
 
 From this repository, use Python 3.12 or 3.13 (CrewAI requires Python <3.14):

@@ -72,6 +72,46 @@ npm ci --prefix js --ignore-scripts
 node js/test-direct-audit.mjs
 ```
 
+## Mercator
+
+If your Mercator job already reads a business homepage with ClawFetch, reuse that result. Say the business has replaced its booking link with a phone number. An agent about to offer an appointment needs to check whether it can still book online.
+
+### Check the two prices for free
+
+```sh
+node js/mercator-preview.mjs
+```
+
+This sends one [free quote request](https://mercator.sh/docs#quote-a-plan) for a fixed example. It needs no account or wallet. It never creates a job and discards the quote token.
+
+On 18 December 2026, Mercator quoted $0.001 for [ClawFetch](https://mercator.sh/v1/services/x402-api-clawfetch-ai-e3269933) and $0.25 for [Odile](https://mercator.sh/v1/services/x402-api-odilelabs-com-68fad532), or $0.251 together. The example stops if either price, the order or the quote source changes. Submitting the two steps together can incur both charges even on unchanged days. Use the existing fetch below to avoid that.
+
+### Reuse an existing ClawFetch result
+
+Use this only in a trusted JavaScript host that already runs a Mercator fetch. Bind the response to the original submission and consume it once. Keep the original job ID, submission time, node ID and approved homepage outside the model. Use a successful single-node ClawFetch `POST /fetch` job with inline results. With MCP, select the returned `job` object. Check the original request against your records. Reject redirects, failed responses and stale data.
+
+The [one-time owner setup](#owner-setup-once) must explicitly allow the separate Odile audit in `changed` mode. The example there allows two 25¢ checks over seven days. Its cap covers only Odile. The existing Mercator job has its own budget.
+
+```js
+import { pageFromMercator, runAudit } from './skills/odile-m2m/scripts/daily-audit.mjs';
+
+// Call once inside the existing job after receiving a trusted terminal response.
+// The host supplies the original request record, approved plan file and Base client.
+const page = pageFromMercator(completedJob, {
+  jobId: original.jobId,
+  nodeId: original.fetchNodeId,
+  site: original.homepage,
+  submittedAt: original.submittedAtMs,
+});
+const summary = await runAudit({ file, client, page });
+```
+
+`submittedAt` is the time the host sent the original job, in UTC epoch milliseconds. The reader expects a $0.001 Base USDC provider payment and rejects jobs older than 15 minutes, partial results, missing upstream status, blocked pages, unexpected payment details and jobs that already bundled an audit. A completed Mercator job can be stored by the gateway. A page marked cached by ClawFetch is rejected. Stop on errors. Never retry a payment with an uncertain result.
+
+Give the agent only the summary. Keep the job ID, job, page, payment leg and comparison reference private. If `review` is true, pause the action. A valid link alone cannot prove that a slot is available.
+
+**What was tested.** Mercator returned a live quote for the pair. The paid path was tested with local fixtures using the [documented job shape](https://mercator.sh/openapi.json). The gateway's own payment cannot authorize a second charge. The host uses the buyer's existing Odile approval and wallet so later checks can compare results for the same site and payer.
+
 ## Claude Code and AgentCash
 
 **In Claude Code** use the installed Odile plugin's `odile-m2m` skill. Try the prompt below after updating the plugin. Version 0.6.0 includes the free offline example. [Install Odile for Claude Code](https://github.com/tolga-boop/odile-claude-plugin#install) if needed.

@@ -300,6 +300,37 @@ function settledMetadata(metadata) {
   return receipt;
 }
 
+// A trusted host supplies its completed, single-node /fetch job from Mercator.
+// Retain the approved request and submission time locally. A job ID can grant
+// access to results. Never expose the job, receipt or raw page to the model.
+export function pageFromMercator(job, {jobId, nodeId, site, submittedAt} = {}) {
+  const reject='Expected a fresh, complete Mercator ClawFetch job. No audit requested';
+  const age=Date.now()-submittedAt;
+  check(typeof jobId==='string' &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(jobId) &&
+    job?.jobId===jobId && Number.isSafeInteger(submittedAt) && age>=0 && age<=900000 &&
+    typeof nodeId==='string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,99}$/.test(nodeId) &&
+    job.status==='succeeded' && Array.isArray(job.failures) && !job.failures.length &&
+    job.summary?.succeeded===1 && job.summary.failed===0 && job.summary.skipped===0 &&
+    job.payments?.complete===true && Array.isArray(job.payments.legs) && job.payments.legs.length===1 &&
+    isDeepStrictEqual(Object.keys(job.result ?? {}), [nodeId]), reject);
+  // Provider leg only. The gateway's payer is never the buyer's approval to pay Odile.
+  const [leg]=job.payments.legs;
+  check(leg?.nodeId===nodeId && leg.serviceId==='x402-api-clawfetch-ai-e3269933' &&
+    leg.network==='base' && leg.protocol==='x402' &&
+    typeof leg.amount==='string' && /^0\.0010{0,3}$/.test(leg.amount) &&
+    hex(leg.currency,40) && leg.currency.toLowerCase()===EXPECTED.asset.toLowerCase() &&
+    hex(leg.recipient,40) && leg.recipient.toLowerCase()==='0xc2afb91833f4de19542a025872c6085cc29185eb', reject);
+  const page=job.result[nodeId], url=homepage(site);
+  check(page?.status===200 && page.error==null && typeof page.text==='string' && page.text.length<=2000000 &&
+    (page.content===undefined || page.content===page.text) &&
+    (page.length===undefined || page.length===page.text.length || page.length===[...page.text].length) &&
+    [page.cached,page.truncated,page.redirected].every(x=>x===undefined || x===false) &&
+    [page.final_url,page.finalUrl].every(x=>x===undefined || homepage(x)===url), reject);
+  fingerprint(page,url);
+  return {url,status:200,text:page.text};
+}
+
 // The trusted host supplies its complete result and verifies its original source.
 // This reader handles existing /fetch responses, never initiates a paid fetch.
 export function pageFromAgentCash(result) {

@@ -12,6 +12,8 @@ python3 skills/odile-m2m/scripts/daily_audit.py --demo
 
 On OpenClaw? [Connect just the website check and try a free preview](daily-audit.md#openclaw).
 
+Using Mercator? [Quote ClawFetch and the audit for free, then reuse a completed fetch](daily-audit.md#mercator). The quote creates no job. An approved host can skip a paid audit when the page text is unchanged.
+
 Already use Claude Code or AgentCash? [Try a local comparison or reuse a paid page in your existing job](daily-audit.md#claude-code-and-agentcash). With an approved AgentCash connection, a 403 from the upstream website stops the example before a new audit.
 
 **Already connected to Odile?** Ask your agent to call `audit_website` with `{}` for a free fictional example. [Try the four-day test](daily-audit.md#from-website-research-to-a-decision) or [add the guarded Direct step](daily-audit.md#use-the-direct-mcp-connection) to an existing research job. Each live audit needs an approved wallet and costs 0.25 USDC.
