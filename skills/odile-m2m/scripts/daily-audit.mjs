@@ -1,0 +1,258 @@
+// One invocation by a trusted job. No daemon, model, credential access or automatic enrollment.
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import { closeSync, lstatSync, openSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+
+const URL_AUDIT = 'https://api.odilelabs.com/a2a/v1/x402/audit';
+const DAY = 86400000, CENTS = 25;
+const BASE = 'eip155:8453';
+const EXPECTED = {
+  scheme:'exact', network:BASE, amount:'250000', maxTimeoutSeconds:300,
+  asset:'0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo:'0x7EDDA47eBbA72189D0c26B75728DAECb72cD10fF',
+  extra:{ name:'USD Coin', version:'2' },
+};
+const BASICS = ['https','title','meta_description','structured_data','llms_txt','tel_link'];
+const BOOKING = ['online_booking','request_form','phone_only'];
+const hex = (s,n) => typeof s==='string' && new RegExp('^0x[0-9a-fA-F]{'+n+'}$').test(s);
+const utc = ms => new Date(ms).toISOString().slice(0,10);
+const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64');
+const check = (ok, reason = 'Unexpected audit response') => { if (!ok) throw new Error(reason) };
+
+function homepage(site) {
+  check(typeof site==='string' && site.length<=200 &&
+    /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/?$/.test(site) &&
+    !/\.(localhost|local|internal|onion|invalid|test|example|lan)\/?$/.test(site),
+    'Use the approved public HTTPS homepage, without a path, port, user details or query');
+  return new URL(site).href;
+}
+
+function validate(p) {
+  check(hex(p.payer,40) && !/^0x0+$/.test(p.payer), 'Expected buyer public Base address');
+  const start = Date.parse(p.firstDay+'T00:00:00Z');
+  check(Number.isFinite(start) && utc(start)===p.firstDay && Number.isInteger(p.days) &&
+    p.days>=1 && p.days<=30, 'Use a fixed first UTC date and 1 to 30 days');
+  check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
+    p.capCents<=CENTS*p.days, 'Total cap must be a multiple of 25 cents within the window');
+  check(['changed','daily'].includes(p.mode), 'Choose changed or daily explicitly');
+  return {site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
+    days:p.days, capCents:p.capCents, mode:p.mode};
+}
+
+function privatePath(file,create=false) {
+  check(typeof process.getuid==='function' && isAbsolute(file) && resolve(file)===file,
+    'Use an absolute path in a private local directory');
+  const dir=dirname(file), d=lstatSync(dir);
+  check(d.isDirectory() && d.uid===process.getuid() && !(d.mode&0o077) && realpathSync(dir)===dir,
+    'Use an owner-only 0700 directory and its real path');
+  if (create) closeSync(openSync(file,'wx',0o600));
+  const s=lstatSync(file);
+  check(s.isFile() && s.uid===process.getuid() && s.nlink===1 && !(s.mode&0o077),
+    'Use an owner-only 0600 approval database');
+}
+
+function database(file,fn) {
+  privatePath(file);
+  const db=new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA busy_timeout=3000; PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
+    const result=fn(db);
+    db.exec('COMMIT');
+    return result;
+  } finally { db.close() }
+}
+
+// Owner setup only. Never call from a scheduled job, prompt, or a tool.
+export function approveAudit({file,...input}) {
+  const p=validate(input);
+  privatePath(file,true);
+  return database(file,db=>{
+    db.exec('CREATE TABLE authorization (id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);'+
+      'CREATE TABLE runs (started INTEGER PRIMARY KEY, day TEXT UNIQUE NOT NULL, page_hash TEXT, tx TEXT UNIQUE, snapshot TEXT)');
+    db.prepare('INSERT INTO authorization (id,plan) VALUES (1,?)').run(JSON.stringify(p));
+    return {...p,cost_usdc:'0.25',automatic_renewal:false};
+  });
+}
+export function revokeAudit(file) {
+  return database(file,db=>{
+    check(db.prepare('UPDATE authorization SET revoked=1 WHERE id=1').run().changes===1);
+    return {status:'revoked'};
+  });
+}
+
+function fromHeader(r,name) {
+  const h=r.headers.get(name);
+  check(h && h.length<65536 && /^[A-Za-z0-9+/]+=*$/.test(h));
+  return JSON.parse(Buffer.from(h,'base64').toString('utf8'));
+}
+function reference(value) {
+  check(typeof value==='string' && /^v1[.][a-f0-9]{16}[.][a-f0-9]{32}$/.test(value));
+  return value;
+}
+async function request(site, payment, previous) {
+  const headers={'Content-Type':'application/json','User-Agent':'Odile-Audit-Workflow/1'};
+  if(payment) headers['PAYMENT-SIGNATURE']=encode(payment);
+  const r=await fetch(URL_AUDIT,{method:'POST',headers,body:JSON.stringify({site,previous}),redirect:'error',
+    credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(payment?90000:15000)});
+  check(r.status===(payment?200:402),payment?'Audit needs review':'Quote unavailable. No signature requested');
+  const parts=[]; let length=0;
+  for await(const chunk of r.body) {
+    length+=chunk.byteLength;
+    check(length<=131072);
+    parts.push(chunk);
+  }
+  return [JSON.parse(Buffer.concat(parts).toString('utf8')),fromHeader(r,payment?'payment-response':'payment-required')];
+}
+async function quote(site,previous) {
+  const [q,h]=await request(site,undefined,previous);
+  const choices=q.accepts?.filter(a=>a.network===BASE);
+  check(isDeepStrictEqual(q,h) && q.x402Version===2 && q.resource?.url===URL_AUDIT &&
+    choices?.length===1 && isDeepStrictEqual(choices[0],{...EXPECTED,maxAmountRequired:EXPECTED.amount}),
+    'Price or payment terms changed. No signature requested');
+  // Only these reviewed fields reach the buyer wallet. Never forward extensions or instructions.
+  return {x402Version:2, resource:{url:URL_AUDIT,description:'Website audit',mimeType:'application/json'},
+    accepts:[structuredClone(EXPECTED)]};
+}
+export async function previewAudit(site) {
+  site=homepage(site);
+  await quote(site);
+  return {status:'quote_only',site,network:BASE,cost_usdc:'0.25',paid:false,scheduled:false};
+}
+
+function verifiedPayment(p,payer) {
+  const a=p?.payload?.authorization;
+  const now=Math.floor(Date.now()/1000);
+  check(p?.x402Version===2 && p.resource?.url===URL_AUDIT && isDeepStrictEqual(p.accepted,EXPECTED) &&
+    a?.from?.toLowerCase()===payer && a.to?.toLowerCase()===EXPECTED.payTo.toLowerCase() &&
+    a.value===EXPECTED.amount && hex(a.nonce,64) && hex(p.payload.signature,130) &&
+    /^\d+$/.test(a.validAfter) && Number(a.validAfter)<=now &&
+    /^\d+$/.test(a.validBefore) && Number(a.validBefore)>now && Number(a.validBefore)<=now+300);
+  return {x402Version:2,resource:{url:URL_AUDIT},accepted:structuredClone(EXPECTED),
+    payload:{authorization:{from:a.from,to:a.to,value:a.value,validAfter:a.validAfter,validBefore:a.validBefore,nonce:a.nonce},
+      signature:p.payload.signature}};
+}
+
+function snapshot(body,receipt,plan,started) {
+  const {site,checked_at,ai_booking,basics,mobile_speed,settlement}=body;
+  check(receipt.success===true && !receipt.settlement_pending && receipt.network===BASE &&
+    (receipt.payer===undefined || receipt.payer.toLowerCase()===plan.payer) &&
+    (receipt.amount===undefined || receipt.amount===EXPECTED.amount) && hex(receipt.transaction,64) &&
+    settlement?.transaction===receipt.transaction && settlement.network===BASE);
+  const stamp=Date.parse(checked_at);
+  check(site===plan.site && typeof checked_at==='string' && new Date(stamp).toISOString()===checked_at &&
+    stamp>=started-60000 && stamp<=Date.now()+60000 && BOOKING.includes(ai_booking) &&
+    BASICS.every(k=>typeof basics?.[k]==='boolean'));
+  check(mobile_speed===null || (Number.isFinite(mobile_speed?.score) && mobile_speed.score>=0 && mobile_speed.score<=100));
+  return {checked_at,ai_booking,...Object.fromEntries(BASICS.map(k=>[k,basics[k]])),mobile_score:mobile_speed?.score??null};
+}
+
+export function compareSnapshots(previous,current) {
+  const changes={};
+  if (previous) for(const k of ['ai_booking',...BASICS,'mobile_score']) {
+    const before=previous[k],after=current[k];
+    if(before!=null && after!=null && before!==after) changes[k]={before,after};
+  }
+  return changes;
+}
+
+// The fetch result can suppress work. It never supplies a merchant, target, price or permission.
+function fingerprint(page,site) {
+  check(typeof page!=='string' || page.length<=2000000,'Page too large');
+  const raw=typeof page==='string' && page.startsWith('{') ? JSON.parse(page) : page;
+  const text=typeof raw==='string' ? raw.match(/^# [^\r\n]*\nURL: ([^\r\n]+)\n\n([\s\S]+)$/) : null;
+  const url=text?text[1]:raw?.url, content=text?text[2]:raw?.text;
+  check(homepage(url)===site && (raw?.status===undefined || raw.status===200) &&
+    typeof content==='string' && content.trim() && content.length<=2000000,
+    'Pass a successful fetch of the approved homepage');
+  return createHash('sha256').update(content.trim().replace(/\s+/g,' ')).digest('hex');
+}
+
+function readPlan(db) {
+  const row=db.prepare('SELECT * FROM authorization WHERE id=1').get();
+  return {plan:validate(JSON.parse(row.plan)),revoked:row.revoked!==0};
+}
+function inWindow(p,now) {
+  const start=Date.parse(p.firstDay+'T00:00:00Z');
+  return now>=start && now<start+p.days*DAY;
+}
+function stopped(status) {return {status,charged:false}}
+function eligible(db,page,reserve=false,expected) {
+  const {plan,revoked}=readPlan(db);
+  const now=Date.now();
+  if (revoked) return stopped('revoked');
+  if (expected) check(isDeepStrictEqual(plan,expected));
+  const prior=db.prepare('SELECT * FROM runs ORDER BY started DESC').all();
+  if (prior.some(r=>!r.tx || !r.snapshot)) return {status:'review_required'};
+  if (!inWindow(plan,now)) return stopped('outside_window');
+  if ((prior.length+1)*CENTS>plan.capCents) return stopped('budget_exhausted');
+  const last=prior[0];
+  if (last && now-last.started<DAY) return stopped('too_soon');
+  const hash=plan.mode==='changed'?fingerprint(page,plan.site):null;
+  if (last && hash && hash===last.page_hash) return stopped('unchanged');
+  if (reserve) db.prepare('INSERT INTO runs (started,day,page_hash) VALUES (?,?,?)').run(now,utc(now),hash);
+  return {plan,started:now,previous:last?JSON.parse(last.snapshot):null,spent_cents:(prior.length+1)*CENTS};
+}
+
+// Leave a durable pending row on any uncertainty, including a process crash. Never retry or expose a header.
+export async function runAudit({file,client,page}) {
+  check(typeof client?.createPaymentPayload==='function','Supply an existing x402 client');
+  const initial=database(file,db=>eligible(db,page));
+  if(initial.status) return initial;
+  const ref=initial.previous?._previous;
+  if(ref!==undefined) reference(ref);
+  const offer=await quote(initial.plan.site,ref);
+  const reservation=database(file,db=>eligible(db,page,true,initial.plan));
+  if(reservation.status) return reservation;
+  const {plan,started,previous,spent_cents}=reservation;
+  const active=()=>database(file,db=>{
+    const row=readPlan(db);
+    check(!row.revoked && isDeepStrictEqual(row.plan,plan) && inWindow(plan,Date.now()) &&
+      utc(Date.now())===utc(started) && Date.now()>=started && Date.now()-started<=300000 &&
+      db.prepare('SELECT day FROM runs WHERE started=? AND tx IS NULL').get(started)?.day===utc(started));
+  });
+  try {
+    active();
+    const payload=verifiedPayment(await client.createPaymentPayload(offer),plan.payer);
+    active();
+    check(previous?._previous===ref);
+    const [data,receipt]=await request(plan.site,payload,ref);
+    const current=snapshot(data,receipt,plan,started);
+    const tx=receipt.transaction.toLowerCase();
+    const changes=compareSnapshots(previous,current);
+    if (ref) check(data.comparison?.previous_checked_at===previous.checked_at &&
+      isDeepStrictEqual(data.comparison.changes,changes));
+    const saved={...current}, next=data.optional_audit?.body;
+    if (next?.previous!==undefined) {
+      check(next.site===plan.site);
+      saved._previous=reference(next.previous);
+    }
+    database(file,db=>{
+      check(db.prepare('UPDATE runs SET tx=?,snapshot=? WHERE started=? AND tx IS NULL')
+        .run(tx,JSON.stringify(saved),started).changes===1);
+    });
+    return {status:!previous?'baseline':Object.keys(changes).length?'changed':'stable',
+      site:plan.site, snapshot:current, changes, review:!!changes.ai_booking || changes.tel_link?.after===false,
+      transaction:tx, cost_usdc:'0.25',spent_cents};
+  } catch {
+    return {status:'review_required',instruction:'Reconcile the original attempt in your wallet. Do not sign again.'};
+  }
+}
+
+// Deliberately no paid CLI. Neither mode opens the plan database or loads a wallet.
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const [flag,site,...extra]=process.argv.slice(2);
+  try {
+    let result;
+    if(flag==='--demo' && !site && !extra.length) {
+      const changes=compareSnapshots({ai_booking:'online_booking'},{ai_booking:'phone_only'});
+      result={mode:'offline example',paid:false,scheduled:false,changes,review:!!changes.ai_booking};
+    } else if(flag==='--preview' && site && !extra.length) result=await previewAudit(site);
+    else throw Error();
+    console.log(JSON.stringify(result,null,2));
+  } catch {
+    console.error('Use --demo or --preview https://example.com/ with the live 0.25 USDC quote available.');
+    process.exitCode=1;
+  }
+}

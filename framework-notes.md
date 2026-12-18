@@ -2,6 +2,10 @@
 
 These invoke real framework tool objects locally, without asking a model to choose a tool. Default `--dry` uses only fixtures; `--live` is hardcoded to anonymous, free availability checks for the fictional `demo-club`. They never configure an LLM or accept credentials. CrewAI telemetry, LangChain/LangSmith tracing and OpenAI Agents tracing are disabled in their examples.
 
+## Website research
+
+[Compare a booking path before acting](daily-audit.md). The Python and JS exercises use installed framework adapters, local HTTP fixtures and a fake signer. No payment or schedule. The paid host example requires owner approval and a separate x402 wallet.
+
 ## Install and run
 
 From this repository, use Python 3.12 or 3.13 (CrewAI requires Python <3.14):

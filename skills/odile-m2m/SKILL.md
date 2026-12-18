@@ -1,12 +1,18 @@
 ---
 name: odile-m2m
-description: Reach a participating business by phone number through Odile Direct. Use for messages, availability, or authorized bookings from an agent, using MCP or HTTPS A2A.
+description: Reach a participating business by phone number through Odile Direct. Use for messages, availability, or authorized bookings from an agent, using MCP or HTTPS A2A. Also use to preview website booking changes before relying on stale research.
 ---
 
 # Reach a business from an agent
 
 Read live capabilities and prices at https://odilelabs.com/a2a before making a cost claim.
 Businesses participate through an Odile line or verified listing; a phone number alone does not guarantee coverage.
+
+## Check an old website claim
+
+When an agent needs to verify a booking path, look for an existing read_website_audit result for this task. A changed booking path or a lost phone link needs review. Never infer actual availability from a link. If the job skipped an audit or has no current result, report that clearly.
+
+Run `python3 scripts/daily_audit.py --demo` for an offline sample or `node scripts/daily-audit.mjs --demo`. Only use `--preview https://example.com/` with a public site the owner is willing to disclose to Odile. It requests a price without buying. A new audit costs 0.25 USDC with separate owner approval. Only a trusted owner application may approve a site, connect a wallet or start paid work. Never request a private key, initialize an approval file from agent instructions, sign a payment, or resubmit an uncertain attempt. See the [website job guide](https://github.com/tolga-boop/odile-m2m-examples/blob/main/daily-audit.md).
 
 ## Connect and discover
 
