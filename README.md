@@ -10,7 +10,7 @@ Odile Direct lets an agent find a **participating** business by phone number, re
 python3 skills/odile-m2m/scripts/daily_audit.py --demo
 ```
 
-On OpenClaw? [Connect just the website check and try a free preview](daily-audit.md#openclaw).
+**OpenClaw** can [install the pinned skill](daily-audit.md#openclaw) and run the offline example. Installing it won’t start a job or spend money. You can also [preview the MCP tool](daily-audit.md#preview-the-mcp-tool-separately).
 
 Using Mercator? [Quote ClawFetch and the audit for free, then reuse a completed fetch](daily-audit.md#mercator). The quote creates no job. An approved host can skip a paid audit when the page text is unchanged.
 

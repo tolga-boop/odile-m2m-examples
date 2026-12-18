@@ -4,6 +4,8 @@ These invoke real framework tool objects locally, without asking a model to choo
 
 ## Website research
 
+[OpenClaw 2026.12.12](daily-audit.md#openclaw) installed the skill from a pinned Git commit in a clean workspace. The CLI marked it eligible and visible to the model. Both offline demos ran from the installed directory. We did not use a paid model, a wallet or a running Gateway.
+
 [Compare a booking path before acting](daily-audit.md). The Python and JS exercises use installed framework adapters, local HTTP fixtures and a fake signer. No payment or schedule. The paid host example requires owner approval and a separate x402 wallet.
 
 [Mercator](daily-audit.md#mercator) can quote the pair without charging a wallet. Run `node js/mercator-preview.mjs` for the fixed example. The existing-job reader uses a simulated paid response in the offline tests.

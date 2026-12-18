@@ -42,6 +42,25 @@ The free response shows a booking link replaced by a phone number. Pause the boo
 
 ### OpenClaw
 
+#### Install the skill in your existing workspace
+
+Ask your agent to flag changes in website research before it offers a booking. The [pinned skill](https://github.com/tolga-boop/odile-m2m-examples/tree/3c5dd949337042bb752151b74c80c42d1e4db257) contains the four files in [skills/odile-m2m](skills/odile-m2m) plus the license. Review the files first. This [OpenClaw Git install](https://docs.openclaw.ai/cli/skills) is independent of ClawHub and stays at that revision.
+
+```sh
+openclaw skills install git:tolga-boop/odile-m2m-examples@3c5dd949337042bb752151b74c80c42d1e4db257
+openclaw skills info odile-m2m --json
+```
+
+Look for `eligible: true` and `modelVisible: true`. Start a fresh chat after the Gateway refreshes. If you already have `odile-m2m`, inspect the installed version before changing it.
+
+> Use odile-m2m to run the offline website example only. Tell me what changed and which step to pause. Do not use a network, connect a wallet or schedule anything.
+
+In a clean OpenClaw 2026.12.12 workspace, the installed Python and Node examples both reported a change from online booking to phone only. Pause before promising the slot. The result is fictional. The test used local skill discovery without an authenticated Gateway or model call.
+
+For an existing daily job, the owner can [authorize a site, end date and spending limit](#owner-setup-once) in the host application. A new audit costs 0.25 USDC. Only that host can authorize purchases. Installing the skill leaves payments and scheduling off.
+
+#### Preview the MCP tool separately
+
 If your agent already has Odile Direct, use its existing connection. Otherwise, to expose just the website check, run this in your chosen OpenClaw profile.
 
 ```sh
