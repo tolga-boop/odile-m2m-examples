@@ -37,7 +37,8 @@ function validate(p) {
   check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
     p.capCents<=CENTS*p.days, 'Total cap must be a multiple of 25 cents within the window');
   check(['changed','daily','company','sitecheck'].includes(p.mode), 'Choose changed, company, sitecheck or daily explicitly');
-  return {site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
+  check(p.wallet===undefined || p.wallet==='agentcash-mcp', 'Unknown wallet integration');
+  return {...(p.wallet?{wallet:p.wallet}:{}),site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
     days:p.days, capCents:p.capCents, mode:p.mode};
 }
 
@@ -164,6 +165,11 @@ function parsedJSON(value) {
   try { return JSON.parse(value) }
   catch { throw new Error('Expected a complete JSON result. No audit requested') }
 }
+function readablePage(title,content) {
+  const denial=/^(?:(?:error|http)\s*)?(?:40[13]|429|50[0234]|access denied|request (?:was )?blocked|forbidden|just a moment|attention required|(?:please )?verify (?:that )?you(?: are|'re) (?:a )?human|checking your browser|captcha|security check|unusual traffic)\b/i;
+  return [title,content].every(s=>s==null || (typeof s==='string' &&
+    !denial.test(s.slice(0,512).trim().replace(/^[#*_\s]+/,''))));
+}
 function fingerprint(page,site) {
   check(typeof page!=='string' || page.length<=2000000,'Page too large');
   const raw=typeof page==='string' && page.startsWith('{') ? parsedJSON(page) : page;
@@ -172,6 +178,9 @@ function fingerprint(page,site) {
   check(homepage(url)===site && (raw?.status===undefined || raw.status===200) &&
     typeof content==='string' && content.trim() && content.length<=2000000,
     'Pass a successful fetch of the approved homepage');
+  // Some adapters keep the title and body but omit the upstream status.
+  const title=text?raw.split('\n',1)[0].slice(2):raw?.title;
+  check(raw?.error==null && readablePage(title,content),'Blocked or failed page. No audit requested');
   return createHash('sha256').update(content.trim().replace(/\s+/g,' ')).digest('hex');
 }
 
@@ -235,14 +244,87 @@ function eligible(db,page,reserve=false,expected) {
   return {plan,started:now,previous:last?JSON.parse(last.snapshot):null,spent_cents:(prior.length+1)*CENTS};
 }
 
+// This is the merchant-independent AgentCash MCP response format in 0.17.1.
+// Never send the raw tool result (including session and receipt headers) to the model.
+function paidResult(result) {
+  check(result && !result.isError && result.content?.length===2);
+  const [data,metadata]=result.content.map(p=>{
+    check(p.type==='text' && typeof p.text==='string' && p.text.length<=2200000);
+    return parsedJSON(p.text);
+  });
+  return [data,metadata];
+}
+function settledMetadata(metadata) {
+  check(metadata?.protocol==='x402' && metadata.network==='base' &&
+    metadata.payment?.success===true && hex(metadata.payment.transactionHash,64));
+  const headers=metadata.headers;
+  check(typeof headers?.['payment-response']==='string');
+  const receipt=fromHeader({headers:new Headers({'payment-response':headers['payment-response']})},'payment-response');
+  check(receipt?.transaction===metadata.payment.transactionHash && receipt.network===BASE &&
+    receipt.success===true && !receipt.settlement_pending);
+  return receipt;
+}
+
+// The trusted host supplies its complete result and verifies its original source.
+// This reader handles existing /fetch responses, never initiates a paid fetch.
+export function pageFromAgentCash(result) {
+  const [page,metadata]=result?.success===true?[result.data,result.metadata]:paidResult(result);
+  settledMetadata(metadata);
+  check(page?.status===200 && page.error==null && (page.cached===undefined || page.cached===false) &&
+    (page.truncated===undefined || page.truncated===false) &&
+    typeof page.text==='string' && page.text.length<=2000000,
+    'Need a complete, uncached fetch with upstream status 200');
+  const site=homepage(page.url);
+  fingerprint(page,site);
+  return {url:site,status:200,text:page.text};
+}
+
+function checkPeer(peer) {
+  const version=peer?.getServerVersion?.();
+  check(version?.name==='agentcash' && version.version==='0.17.1' && typeof peer.callTool==='function',
+    'Use a trusted, existing AgentCash 0.17.1 MCP connection');
+}
+async function readyAccount(peer,payer) {
+  // Do not initialize or change a wallet. A per-call amount must not lift a lower saved limit.
+  checkPeer(peer);
+  try {
+    const details=await peer.callTool({name:'list_accounts',arguments:{}});
+    check(!details.isError && Array.isArray(details.structuredContent?.accounts));
+    const eligible=details.structuredContent.accounts.filter(a=>a.network==='base');
+    check(eligible.length===1 && eligible[0].address.toLowerCase()===payer &&
+      Number.isFinite(eligible[0].balance) && eligible[0].balance>=CENTS/100);
+    const settings=await peer.callTool({name:'get_settings',arguments:{}});
+    const saved=settings.structuredContent;
+    check(!settings.isError && saved && typeof saved==='object' && !Array.isArray(saved) &&
+      Object.keys(saved).every(k=>k==='maxAmount') &&
+      (saved.maxAmount===undefined || (Number.isFinite(saved.maxAmount) && saved.maxAmount>=CENTS/100)));
+  } catch {
+    throw Error('Check the existing Base account, balance and spending limit. No purchase requested');
+  }
+}
+async function viaAgentCash(peer,plan,previous) {
+  checkPeer(peer);
+  const body=previous?{site:plan.site,previous}:{site:plan.site};
+  const [data,metadata]=paidResult(await peer.callTool({
+    name:'fetch',arguments:{url:URL_AUDIT,method:'POST',body,paymentProtocol:'x402',
+      paymentNetwork:'base',maxAmount:CENTS/100,timeout:90000}
+  },undefined,{timeout:120000}));
+  const receipt=settledMetadata(metadata);
+  check(metadata.price==='$0.25' && receipt.payer?.toLowerCase()===plan.payer);
+  return [data,receipt];
+}
+
 // Leave a durable pending row on any uncertainty, including a process crash. Never retry or expose a header.
-export async function runAudit({file,client,page}) {
-  check(typeof client?.createPaymentPayload==='function','Supply an existing x402 client');
+export async function runAudit({file,client,page,agentCash}) {
   const initial=database(file,db=>eligible(db,page));
   if(initial.status) return initial;
+  const viaPeer=initial.plan.wallet==='agentcash-mcp';
+  check(viaPeer?agentCash && !client:!agentCash && typeof client?.createPaymentPayload==='function',
+    'Supply only the wallet connection approved for this job');
   const ref=initial.previous?._previous;
   if(ref!==undefined) reference(ref);
   const offer=await quote(initial.plan.site,ref);
+  if(viaPeer) await readyAccount(agentCash,initial.plan.payer);
   const reservation=database(file,db=>eligible(db,page,true,initial.plan));
   if(reservation.status) return reservation;
   const {plan,started,previous,spent_cents}=reservation;
@@ -254,10 +336,15 @@ export async function runAudit({file,client,page}) {
   });
   try {
     active();
-    const payload=verifiedPayment(await client.createPaymentPayload(offer),plan.payer);
-    active();
     check(previous?._previous===ref);
-    const [data,receipt]=await request(plan.site,payload,ref);
+    let data,receipt;
+    if(viaPeer) {
+      [data,receipt]=await viaAgentCash(agentCash,plan,ref);
+    } else {
+      const payload=verifiedPayment(await client.createPaymentPayload(offer),plan.payer);
+      active();
+      [data,receipt]=await request(plan.site,payload,ref);
+    }
     const current=snapshot(data,receipt,plan,started);
     const tx=receipt.transaction.toLowerCase();
     const changes=compareSnapshots(previous,current);

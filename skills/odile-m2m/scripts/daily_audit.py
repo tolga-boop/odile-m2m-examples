@@ -201,10 +201,16 @@ def _fingerprint(page, site):
         else:
             m = re.fullmatch(r'# [^\r\n]*\nURL: ([^\r\n]+)\n\n(.+)', page, re.S)
             _check(m, 'Expected ClawFetch page text or a fetch result')
-            page = dict(url=m[1], text=m[2])
+            page = dict(url=m[1], title=page.split('\n', 1)[0][2:], text=m[2])
     _check(isinstance(page, dict) and _home(page.get('url')) == site and page.get('status', 200) == 200
            and isinstance(page.get('text'), str) and 0 < len(page['text']) <= 2_000_000 and page['text'].strip(),
            'Pass a successful fetch of the approved homepage')
+    denial = (r'^(?:(?:error|http)\s*)?(?:40[13]|429|50[0234]|access denied|request (?:was )?blocked|forbidden'
+              r"|just a moment|attention required|(?:please )?verify (?:that )?you(?: are|'re) (?:a )?human"
+              r'|checking your browser|captcha|security check|unusual traffic)\b')
+    _check(page.get('error') is None and all(v is None or isinstance(v, str) and
+           not re.match(denial, re.sub(r'^[#*_\s]+', '', v[:512]), re.I)
+           for v in (page.get('title'), page['text'])), 'Blocked or failed page. No audit requested')
     return hashlib.sha256(' '.join(page['text'].split()).encode()).hexdigest()
 
 

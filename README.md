@@ -10,6 +10,8 @@ Odile Direct lets an agent find a **participating** business by phone number, re
 python3 skills/odile-m2m/scripts/daily_audit.py --demo
 ```
 
+Already use Claude Code or AgentCash? [Try a local comparison or reuse a paid page in your existing job](daily-audit.md#claude-code-and-agentcash). With an approved AgentCash connection, a 403 from the upstream website stops the example before a new audit.
+
 ## Zero to a booked demo in a minute
 
 Quickest look, from a terminal: `npx -y github:tolga-boop/odile-cli#v0.1.1 lookup +15619166642` resolves a number to its business agent card (free; the [Odile CLI](https://github.com/tolga-boop/odile-cli)).

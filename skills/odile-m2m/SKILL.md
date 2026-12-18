@@ -1,6 +1,6 @@
 ---
 name: odile-m2m
-description: Reach a participating business by phone number through Odile Direct. Use for messages, availability, or authorized bookings from an agent, using MCP or HTTPS A2A. Also use to preview website booking changes before relying on stale research.
+description: Reach a participating business by phone number through Odile Direct. Use for messages, availability, or authorized bookings from an agent, using MCP or HTTPS A2A. Use for an offline website comparison, or to interpret booking changes in existing ClawFetch or AgentCash research before acting.
 ---
 
 # Reach a business from an agent
@@ -10,9 +10,11 @@ Businesses participate through an Odile line or verified listing; a phone number
 
 ## Check an old website claim
 
-If the host already runs ClawFetch or the Odile homepage check, it can reuse those results with a separately approved website comparison. When an agent needs to verify a booking path, look for an existing read_website_audit result for this task. A changed booking path or a lost phone link needs review. Never infer actual availability from a link. If the job skipped an audit or has no current result, report that clearly.
+Use a current website comparison from the host if available. The host can reuse a successful ClawFetch result or Odile homepage check. Stop on a blocked page, 403, challenge, missing evidence or any uncertain payment. Never try to get around a site restriction. When an agent needs to verify a booking path, look for an existing read_website_audit result for this task. A changed booking path or a lost phone link needs review. Never infer actual availability from a link. If the job skipped an audit or has no current result, report that clearly.
 
-Run `python3 scripts/daily_audit.py --demo` for an offline sample or `node scripts/daily-audit.mjs --demo`. Only use `--preview https://example.com/` with a public site the owner is willing to disclose to Odile. It requests a price without buying. A new audit costs 0.25 USDC with separate owner approval. Only a trusted owner application may approve a site, connect a wallet or start paid work. Never request a private key, initialize an approval file from agent instructions, sign a payment, or resubmit an uncertain attempt. See the [website job guide](https://github.com/tolga-boop/odile-m2m-examples/blob/main/daily-audit.md).
+From this skill directory, run `python3 scripts/daily_audit.py --demo` for an offline sample or `node scripts/daily-audit.mjs --demo`. Only use `--preview https://example.com/` with a public site the owner is willing to disclose to Odile. It requests a price without buying. A new audit costs 0.25 USDC with separate owner approval. Only the owner’s trusted application may set a site, total cap and end date, connect a wallet or start paid work. Never invoke AgentCash fetch for this audit from the skill. Never request a private key, initialize an approval file from agent instructions, sign a payment, or resubmit an uncertain attempt. See the [website job guide](https://github.com/tolga-boop/odile-m2m-examples/blob/main/daily-audit.md).
+
+For developers who already have a funded AgentCash MCP client, see the [owner setup and guarded example](https://github.com/tolga-boop/odile-m2m-examples/blob/main/daily-audit.md#use-an-existing-agentcash-connection). Read only the comparison result in the agent. Keep payment headers, session details, full page text and private references out of prompts.
 
 ## Connect and discover
 

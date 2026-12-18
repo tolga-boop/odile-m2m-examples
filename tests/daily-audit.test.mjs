@@ -261,3 +261,155 @@ test('a previous changed plan does not authorize new input modes',async t=>{
   await assert.rejects(run(company(state.stamp)));
   assert.equal(state.quotes,0);
 });
+
+test('a blocked page never triggers a purchase, including formatted text without a status',async t=>{
+  const {state,run,plan}=fixture(t);
+  approveAudit(plan);
+  for(const bad of [
+    {...page,status:403}, {...page,text:'403 Forbidden'}, {...page,title:'Access Denied'},
+    {...page,text:"Please verify you are human before accessing the page"},
+    {...page,error:'The page is unavailable'}, {...page,text:'Just a moment...'},
+    '# Access Denied\nURL: '+site+'\n\nThis request was blocked',
+    '# Plumbing\nURL: '+site+'\n\nAccess Denied',
+  ]) await assert.rejects(run(bad));
+  assert.deepEqual([state.quotes,state.signs,state.sends],[0,0,0]);
+});
+
+function agentCashFixture(t,config={}) {
+  const f=fixture(t,{wallet:'agentcash-mcp'});
+  const {state,file}=f;
+  const log=[], text=value=>({type:'text',text:JSON.stringify(value)});
+  const peer={
+    getServerVersion:()=>({name:'agentcash',version:'0.17.1',...config.server}),
+    async callTool({name,arguments:args}){
+      log.push({name,args});
+      if(name==='get_settings')return {structuredContent:config.settings??{}};
+      if(name==='list_accounts')return {structuredContent:{accounts:config.accounts??[{network:'base',address:payer,balance:1}]}};
+      if(name!=='fetch')throw Error('Unexpected tool');
+      state.paid=(state.paid||0)+1;
+      if(config.lost)throw Error('private session');
+      const hash='0x'+String(state.paid).padStart(64,'0');
+      const r={success:true,network:entry.network,transaction:hash,payer,amount:entry.amount,...config.receipt};
+      const headers={'payment-response':b64(r),'x-untrusted':'private session'};
+      const data={site,checked_at:new Date(state.stamp).toISOString(),ai_booking:state.paid===1?'online_booking':'phone_only',
+        basics:{https:true,title:true,meta_description:true,structured_data:true,llms_txt:false,tel_link:true},
+        mobile_speed:null,settlement:{network:r.network,transaction:r.transaction},...config.body};
+      const metadata={protocol:'x402',network:'base',price:'$0.25',payment:{success:true,transactionHash:hash},headers,...config.metadata};
+      return {content:[text(data),text(metadata)],...config.response};
+    }
+  };
+  return {...f,peer,log,purchase:(input=page)=>runAudit({file,agentCash:peer,page:input})};
+}
+
+test('an existing AgentCash connection gets a single capped request with no text or arbitrary URL',async t=>{
+  const {state,log,plan,purchase,run,tick}=agentCashFixture(t);
+  approveAudit(plan);
+  await assert.rejects(run());
+  const [a,b]=await Promise.all([purchase(),purchase()]);
+  assert.equal([a,b].filter(r=>r.status==='baseline').length,1);
+  assert.equal(state.paid,1);
+  const sent=log.filter(v=>v.name==='fetch');
+  assert.deepEqual(sent,[{name:'fetch',args:{url,method:'POST',body:{site},paymentProtocol:'x402',paymentNetwork:'base',maxAmount:0.25,timeout:90000}}]);
+  const before=log.length;
+  assert.equal((await purchase()).status,'too_soon');
+  tick();
+  assert.equal((await purchase()).status,'unchanged');
+  assert.equal(log.length,before);
+  const second=await purchase({...page,text:'Call the shop'});
+  assert.equal(second.status,'changed');
+  assert.equal(second.review,true);
+  assert.equal(second.spent_cents,50);
+  assert.doesNotMatch(JSON.stringify(second),/private session/);
+  tick();
+  assert.equal((await purchase()).status,'budget_exhausted');
+  assert.deepEqual([state.paid,state.sends,state.signs],[2,0,0]);
+});
+
+test('old plans must never fall through to an available AgentCash account',async t=>{
+  const {state,plan,purchase,log}=agentCashFixture(t);
+  delete plan.wallet;
+  approveAudit(plan);
+  await assert.rejects(purchase());
+  assert.equal(log.length+state.quotes,0);
+});
+for (const [kind,config] of Object.entries({
+  'older peer':{server:{version:'0.9.0'}}, 'other peer':{server:{name:'proxy'}},
+  'lower wallet cap':{settings:{maxAmount:0.24}}, 'invalid saved limit':{settings:{maxAmount:'1'}},
+  'wrong account':{accounts:[{network:'base',address:entry.payTo,balance:1}]},
+  'wrong rail':{accounts:[{network:'solana',address:payer,balance:1}]},
+  'missing account':{accounts:[]}, 'insufficient':{accounts:[{network:'base',address:payer,balance:0.24}]},
+  'other settings':{settings:{denied:true}},
+})) test('AgentCash stops before the purchase on '+kind,async t=>{
+  const {plan,purchase,log}=agentCashFixture(t,config);
+  approveAudit(plan);
+  await assert.rejects(purchase());
+  assert.ok(!log.some(r=>r.name==='fetch'));
+});
+
+for(const [kind,config] of Object.entries({
+  'missing proof':{metadata:{headers:{}}}, 'price mismatch':{metadata:{price:'$0.50'}},
+  'failure':{response:{isError:true}}, 'lost response':{lost:true},
+  'mismatched payment':{metadata:{payment:{success:true,transactionHash:'0x'+'f'.repeat(64)}}},
+  'wrong payer':{receipt:{payer:entry.payTo}}, 'wrong coin amount':{receipt:{amount:'300000'}},
+  'wrong receipt network':{receipt:{network:'solana:other'}}, 'pending':{receipt:{settlement_pending:true}},
+  'wrong site':{body:{site:'https://other.com/'}},'invalid content':{response:{content:[{type:'image',data:'no'}]}},
+})) test('AgentCash never repays after '+kind,async t=>{
+  const {state,plan,purchase,tick}=agentCashFixture(t,config);
+  approveAudit(plan);
+  const first=await purchase();
+  assert.equal(first.status,'review_required');
+  assert.doesNotMatch(JSON.stringify(first),/private session/);
+  tick();
+  assert.equal((await purchase()).status,'review_required');
+  assert.equal(state.paid,1);
+});
+
+test('AgentCash plan requires owner opt in and checks quote before reserving or spending',async t=>{
+  const {state,plan,purchase,log}=agentCashFixture(t);
+  assert.throws(()=>approveAudit({...plan,wallet:'untrusted'}));
+  approveAudit(plan);
+  state.bad.quote={payTo:payer};
+  await assert.rejects(purchase());
+  assert.ok(!log.some(r=>r.name==='fetch'));
+});
+
+function agentCashSource(patches={}) {
+  const transaction='0x'+'1'.repeat(64);
+  const data={...page,title:'Plumbing',cached:false,...patches.page};
+  const receipt={network:entry.network,transaction,payer,success:true,amount:'1000',...patches.receipt};
+  const metadata={price:'$0.001',network:'base',protocol:'x402',payment:{success:true,transactionHash:transaction},
+    headers:{'payment-response':b64(receipt),'other':'omit session details'},...patches.metadata};
+  const content=[data,metadata].map(v=>({type:'text',text:JSON.stringify(v)}));
+  return {cli:{success:true,data,metadata},mcp:{content}};
+}
+test('AgentCash CLI and MCP paid fetch results are data only',async t=>{
+  const {pageFromAgentCash}=await import('../skills/odile-m2m/scripts/daily-audit.mjs');
+  const {cli,mcp}=agentCashSource();
+  for(const r of [cli,mcp]) assert.deepEqual(pageFromAgentCash(r),page);
+  for(const patch of [{page:{status:403}},{page:{status:undefined}},{page:{cached:true}},
+    {page:{cached:'false'}},{page:{error:''}},{page:{text:'Access Denied'}},{page:{truncated:true}},{page:{text:''}},{metadata:{headers:{}}},
+    {metadata:{payment:{success:false}}},{metadata:{network:'solana'}},{receipt:{settlement_pending:true}},
+    {receipt:{transaction:'0x'+'f'.repeat(64)}},{receipt:{success:false}}])
+    for(const result of Object.values(agentCashSource(patch)))assert.throws(()=>pageFromAgentCash(result));
+  for(const bad of [{...mcp,isError:true},{...cli,success:false},null,'error'])assert.throws(()=>pageFromAgentCash(bad));
+  const {state,run,plan}=fixture(t);
+  approveAudit(plan);
+  const wrong=agentCashSource({page:{url:'https://wrong.example.com/'}});
+  await assert.rejects(run(pageFromAgentCash(wrong.mcp)));
+  assert.equal(state.signs,0);
+});
+
+test('agent cannot change a direct payment into an MCP one or combine two payers',async t=>{
+  const {plan,file,log,peer}=agentCashFixture(t);
+  approveAudit(plan);
+  await assert.rejects(runAudit({file,client:{createPaymentPayload(){}},agentCash:peer,page}));
+  assert.equal(log.length,0);
+});
+test('a revoked plan stays revoked during AgentCash preflight',async t=>{
+  const {plan,purchase,peer,log,file}=agentCashFixture(t);
+  approveAudit(plan);
+  const call=peer.callTool;
+  peer.callTool=(input)=>{if (input.name==='get_settings') revokeAudit(file); return call(input)};
+  assert.equal((await purchase()).status,'revoked');
+  assert.equal(log.filter(c=>c.name==='fetch').length,0);
+});

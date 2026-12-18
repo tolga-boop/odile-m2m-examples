@@ -28,6 +28,14 @@ python3 skills/odile-m2m/scripts/daily_audit.py --preview https://example.com/
 
 The JavaScript example uses built-in SQLite. Tested on Node 26 and Bun 1.4.5. Python was tested on 3.12. The spending examples use a private local directory on a Unix host.
 
+## Claude Code and AgentCash
+
+**In Claude Code** use the installed Odile plugin's `odile-m2m` skill. Try the prompt below after updating the plugin. Version 0.6.0 includes the free offline example. [Install Odile for Claude Code](https://github.com/tolga-boop/odile-claude-plugin#install) if needed.
+
+> Use Odile's offline website comparison demo. Show what changed and which action you would pause. Don't fetch a website, connect a wallet, or pay.
+
+If you already have a [trusted AgentCash MCP client](https://agentcash.dev/docs/tools/fetch) connected to your application, the JavaScript example [can reuse it](#use-an-existing-agentcash-connection). Keep the wallet in the application that runs the job. A cloud session cannot use a wallet that lives only on another machine. A retailer's blocked page is a reason to stop. This audit checks business websites for booking access and related signals. It does not read product prices, check inventory or work around blocked sites.
+
 ## Pick the signal your job already has
 
 Keep the URL, permission, budget, wallet and payment code in your trusted application. Pass only the completed result to your agent. Repeated tool calls read the same result for free.
@@ -110,6 +118,37 @@ const readOnlyTool = websiteAuditResult(result)
 
 For Vercel AI SDK, import `websiteAuditResult` from [js/daily-audit.ts](js/daily-audit.ts) and add `read_website_audit: websiteAuditResult(result)` to the tool map. See [both adapters in action](js/test-daily-integrations.mjs).
 
+### Use an existing AgentCash connection
+
+This optional **JavaScript** path uses an already connected, trusted [AgentCash 0.17.1](https://www.npmjs.com/package/agentcash/v/0.17.1) MCP client in your application. Keep the connection and the database outside the model. Use it **instead of** the direct signer snippets. No shell command, plugin install, session or URL grants permission to pay.
+
+**Once, by the owner** — use the same private directory setup, public Base address and fixed dates as above. This example approves at most two 25¢ audits of one homepage over seven UTC dates.
+
+```js
+import { approveAudit } from './skills/odile-m2m/scripts/daily-audit.mjs'
+
+approveAudit({file, site: approvedHomepage, payer: publicBaseAddress,
+  firstDay: approvedFirstDay, days: 7, capCents: 50, mode: 'changed',
+  wallet: 'agentcash-mcp'})
+```
+
+**In the existing research job** — this can spend real USDC. Supply the existing trusted MCP client from your host and its completed ClawFetch `/fetch` result. The reader accepts AgentCash's two-part MCP output or parsed CLI JSON. It does not repeat the ClawFetch purchase. Keep the original response private.
+
+```js
+import { pageFromAgentCash, runAudit } from './skills/odile-m2m/scripts/daily-audit.mjs'
+
+const page = pageFromAgentCash(existingFetchResult)
+const result = await runAudit({file, agentCash: connectedAgentCashClient, page})
+```
+
+A failed page, missing upstream status, 403, explicit cached or truncated result, or recognized challenge page stops this path. Text checks can miss a block. Verify the original source, current run and payment in your host. Treat errors, a skipped audit and an uncertain response as reasons to pause any action that needs fresh evidence. Pass only the filtered `result` to your agent.
+
+The adapter checks the seller quote directly, the connected Base address and balance, and the wallet's saved limit. It refuses lower limits and never edits settings. It reserves a run and sends one `fetch` for the approved site to the pinned audit URL with x402, Base and `maxAmount: 0.25`. AgentCash fetches and signs its own final quote. Only use a trusted AgentCash connection and host that can enforce your wallet policy. If you require verification of the exact destination immediately before signing, use the direct x402 client. The adapter checks the returned receipt and transaction details and puts ambiguous runs on hold. Check actual settlement in your wallet. Other software using the same wallet has its own spending permissions.
+
+AgentCash 0.17.1 sends public EVM and Solana wallet addresses, a session ID and a client ID to the destination. Keep these identifiers, your site, receipts and comparison references out of model prompts and shared logs.
+
+Existing direct signer approvals never switch to AgentCash. Never run both approval examples for the same site. The helper never starts AgentCash, copies a key, creates an account or sets a schedule. To stop, call `revokeAudit(file)`.
+
 ### Use the result you already paid for
 
 Choose a single source in owner setup. The examples use the result from your trusted host application. Never pass a model-generated result, a tool suggestion or unverified web content as proof of a purchase.
@@ -120,7 +159,7 @@ Choose a single source in owner setup. The examples use the result from your tru
 
 Both modes require a UTC timestamp less than 24 hours old and a synchronized clock. They compare presence only. Changing a phone number or link destination while keeping it available does not trigger a purchase. The job keeps the contact data local. Its stored hash represents two yes/no answers. The only site the audit can request is the one the owner approved.
 
-**Page text** · Select `changed`. Reuse a fetch or render result as `page`, ideally `{url, status: 200, text}`. Some formatters omit HTTP status. Check the original upstream request succeeded first.
+**Page text** · Select `changed`. Reuse a fetch or render result as `page`, ideally `{url, status: 200, text}`. Some formatters omit HTTP status. Check the original upstream request succeeded first. The helper also checks for common access-denied pages in the title and opening text.
 
 | Existing integration | Fetch or render result | Company result |
 | --- | --- | --- |
@@ -141,7 +180,7 @@ The first five use [ClawFetch's adapters](https://github.com/clawfetch/integrati
 - On `review_required` or any error stop the dependent action. Reconcile the original attempt in the wallet. **Never sign a replacement payment automatically.** A failed or ambiguous attempt can leave this file on hold.
 - To stop future spending call `revoke_audit(file)` in Python or `revokeAudit(file)` in JavaScript. An already submitted payment cannot be recalled.
 
-The helper accepts 65-byte and 71-byte signatures returned by an existing signer. Signature length alone says nothing about validity. Your wallet and facilitator must support your account. The helper requires a matching price, network, USDC contract and recipient. It reserves the run in SQLite **before signing**, enforces a minimum of 24 hours between starts and at most one start per UTC date, and keeps a pending attempt blocked across restarts. Allow some time for schedule jitter. The last eligible date ends at midnight UTC. The local record contains the plan, hash when applicable, selected facts, receipt ID and a private comparison reference when supplied. It stores no payment signature. The local cap applies to this helper and file only.
+The direct signer path accepts 65-byte and 71-byte signatures returned by an existing signer. Signature length alone says nothing about validity. Your wallet and facilitator must support your account. The helper requires a matching price, network, USDC contract and recipient. It reserves the run in SQLite **before signing**, enforces a minimum of 24 hours between starts and at most one start per UTC date, and keeps a pending attempt blocked across restarts. Allow some time for schedule jitter. The last eligible date ends at midnight UTC. The local record contains the plan, hash when applicable, selected facts, receipt ID and a private comparison reference when supplied. It stores no payment signature. The local cap applies to this helper and file only.
 
 ### Using x402 directly
 
@@ -156,6 +195,7 @@ From the checkout root, use Node 26 or Bun 1.4.5 after installing the example de
 ```sh
 npm ci --prefix js --ignore-scripts
 node js/test-daily-integrations.mjs
+node js/test-agentcash.mjs
 node --test tests/daily-audit.test.mjs
 ```
 

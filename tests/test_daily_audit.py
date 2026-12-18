@@ -300,6 +300,17 @@ class TestDaily(unittest.TestCase):
                 self.execute('{"phones":["never-include-in-error"')
             self.assertEqual((self.signer.signs, self.quotes, self.sends), (0, 0, 0))
 
+    def test_blocked_and_formatted_pages_do_not_spend(self):
+        step.approve_audit(**self.plan)
+        for bad in (dict(PAGE, status=403), dict(PAGE, text='403 Forbidden'), dict(PAGE, title='Access Denied'),
+                    dict(PAGE, text='Please verify you are human before accessing the page'),
+                    dict(PAGE, error='No access'), dict(PAGE, text='Just a moment...'),
+                    '# Access Denied\nURL: '+SITE+'\n\nWe cannot process your request.',
+                    '# Shop\nURL: '+SITE+'\n\nAccess Denied'):
+            with self.assertRaises(ValueError):
+                self.execute(bad)
+        self.assertEqual((self.quotes, self.signer.signs, self.sends), (0, 0, 0))
+
     def test_incomplete_speed(self):
         self.assertEqual(step.compare_snapshots(dict(mobile_score=80), dict(mobile_score=None)), {})
 
