@@ -40,6 +40,23 @@ The free preview checks no live site. It works without a wallet. Reconnect if th
 
 The free response shows a booking link replaced by a phone number. Pause the booking. A changed link cannot confirm availability. On the full connection, `get_agent_services` also includes this example under the Direct service. Both reads leave paid checks off. To use a real result, choose the signal below in your own job.
 
+### OpenClaw
+
+If your agent already has Odile Direct, use its existing connection. Otherwise, to expose just the website check, run this in your chosen OpenClaw profile.
+
+```sh
+openclaw mcp add odile-audit --url https://odilelabs.com/mcp/direct --transport streamable-http --include audit_website --approval prompt --timeout 18
+openclaw mcp probe odile-audit --json
+```
+
+Tested with OpenClaw 2026.12.12. Choose Streamable HTTP explicitly. The default connection tried SSE and got a 401 in our test. The [OpenClaw MCP settings](https://docs.openclaw.ai/cli/mcp) persist in your profile. To remove this connection, use `openclaw mcp unset odile-audit`.
+
+The probe should show one tool, `odile-audit__audit_website`. Try it in a new chat.
+
+> Call odile-audit__audit_website with {} once. Show the change and the price. Use only this tool. Do not connect a wallet, spend money or schedule anything.
+
+Look for `paid: false`, a fictional change from online booking to phone only, and a 0.25 USDC quote. This connection does not authorize payments. For unattended checks, the owner sets a site, an expiry and a cap in the [existing job](#owner-setup-once). Keep signing outside the model.
+
 ### From website research to a decision
 
 If a job already runs ClawFetch’s [site-audit prompt](https://github.com/clawfetch/clawfetch-mcp), retain the successful source response in the application. A changed booking route can matter before an agent promises a time. A content or SEO report alone cannot establish that a booking is available.
