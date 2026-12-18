@@ -4,7 +4,7 @@ Odile Direct lets an agent find a **participating** business by phone number, re
 
 ## Catch a lost booking link before an agent promises a slot
 
-[Add a website comparison to a research job](daily-audit.md) with LangChain, LlamaIndex, CrewAI, Vercel AI SDK or OpenAI Agents SDK. Reuse an existing ClawFetch result. Each new audit costs 0.25 USDC with an explicit owner budget. A free offline example shows the booking option disappearing.
+[Add a website comparison to a research job](daily-audit.md) with LangChain, LlamaIndex, CrewAI, Vercel AI SDK or OpenAI Agents SDK. Pass in an existing ClawFetch page, company result or settled 1¢ Odile homepage check. Skip unchanged signals. Each new audit costs 0.25 USDC with an explicit owner budget. A free offline example shows the booking option disappearing.
 
 ```sh
 python3 skills/odile-m2m/scripts/daily_audit.py --demo

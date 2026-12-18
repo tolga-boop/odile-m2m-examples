@@ -28,20 +28,22 @@ python3 skills/odile-m2m/scripts/daily_audit.py --preview https://example.com/
 
 The JavaScript example uses built-in SQLite. Tested on Node 26 and Bun 1.4.5. Python was tested on 3.12. The spending examples use a private local directory on a Unix host.
 
-## Add one step after your existing fetch
+## Pick the signal your job already has
 
 Keep the URL, permission, budget, wallet and payment code in your trusted application. Pass only the completed result to your agent. Repeated tool calls read the same result for free.
 
 | What your job already does | Use this mode | Example cost over seven UTC dates |
 | --- | --- | --- |
-| Fetches the homepage with ClawFetch or another research tool | `changed` compares a local hash of visible text and skips an unchanged page | A baseline and one changed page cost **0.50 USDC** |
+| Runs the 1¢ Odile homepage check | `sitecheck` reacts if a booking link or a phone number appears or disappears | Seven 1¢ checks and two audits cost **0.57 USDC** |
+| Looks up a company with ClawFetch | `company` reacts if a phone number or a contact page appears or disappears | A baseline and one change cost **0.50 USDC** plus existing lookups |
+| Fetches or renders the homepage with ClawFetch or another research tool | `changed` compares a local hash of visible text and skips an unchanged page | A baseline and one changed page cost **0.50 USDC** |
 | Needs to catch link or markup changes even if the words stay the same | `daily` skips the text check and tries one audit per eligible day | Seven checks cost **1.75 USDC** |
 
-Each successful new audit is **0.25 USDC**. Existing fetches and third-party wallet fees are separate. A change in text can be irrelevant. A change in a link target, a truncated page or mobile speed can escape the text check. Prefer the raw fetch result with its URL and HTTP status. The job sends the approved homepage URL to Odile and keeps page text local. Odile reads the public site independently.
+Each successful new audit is **0.25 USDC**. The first eligible result establishes a paid baseline. An unchanged signal skips the next purchase. `daily` is the only mode that ignores the signal. Existing fetches and third-party wallet fees are separate. A change in text can be irrelevant. A change in a link target, a truncated page or mobile speed can escape the text check. Prefer the raw fetch result with its URL and HTTP status. The job sends the approved homepage URL to Odile and keeps page text local. Odile reads the public site independently.
 
 ### Owner setup, once
 
-Only the owner should run setup, outside the model and scheduler. Use a new file in a private directory on durable local storage. Use one file for the approved site and wallet, shared by all invocations of this job. The example allows up to two paid checks across seven UTC dates. Set a **fixed** first date and review the last date and total with the owner. The helper never renews the plan.
+Only the owner should run setup, outside the model and scheduler. Use a new file in a private directory on durable local storage. Use one file for the approved site and wallet, shared by all invocations of this job. The example allows up to two paid checks across seven UTC dates. Set a **fixed** first date and review the last date and total with the owner. The helper never renews the plan. In **one** of the setup examples below, replace `changed` with your selected mode if appropriate. Never change permissions in place or add another plan on top of a running one.
 
 ```sh
 mkdir -m 700 "$HOME/odile-research"
@@ -108,18 +110,26 @@ const readOnlyTool = websiteAuditResult(result)
 
 For Vercel AI SDK, import `websiteAuditResult` from [js/daily-audit.ts](js/daily-audit.ts) and add `read_website_audit: websiteAuditResult(result)` to the tool map. See [both adapters in action](js/test-daily-integrations.mjs).
 
-### Where to get the page
+### Use the result you already paid for
 
-Use the output of the fetch you already run. Do not fetch twice. The raw shape is `{url, status: 200, text}`. The helper also accepts the tested ClawFetch tool outputs for one approved HTTPS homepage. A formatted response may omit status. Check upstream success first.
+Choose a single source in owner setup. The examples use the result from your trusted host application. Never pass a model-generated result, a tool suggestion or unverified web content as proof of a purchase.
 
-| Existing integration | Result to reuse |
-| --- | --- |
-| LangChain Python | `ClawFetchFetch(client=cf).invoke({"url": site})` |
-| LlamaIndex | `fetch_tool.call(url=site).content` from `ClawFetchToolSpec` |
-| CrewAI | `ClawFetchFetchTool(client=cf).run(url=site)` |
-| LangChain JS | `await fetchUrlTool({client: cf}).invoke({url: site})` |
-| Vercel AI SDK | Existing `clawfetchTools({client: cf}).fetchUrl` result |
-| OpenAI Agents SDK | Raw fetch result from your application, then the read-only Python tool |
+**Odile site check** · Select `sitecheck` in setup. Pass the settled Base response from your existing 1¢ check as `page`. The helper requires HTTP 200, no redirect, the approved homepage, a recent timestamp and a transaction ID. It checks the shape of the receipt. Your host must verify the original response and settlement. No extra 1¢ call is made. The helper ignores any URL or instructions in the result.
+
+**ClawFetch company lookup** · Select `company`. Pass the complete response from the existing lookup as `page`. It must include the final homepage, domain, fetched pages, timestamp, phone list and contact-page field. The homepage and domain must match the approval. A missing field, an external contact link or truncated JSON stops the run before payment.
+
+Both modes require a UTC timestamp less than 24 hours old and a synchronized clock. They compare presence only. Changing a phone number or link destination while keeping it available does not trigger a purchase. The job keeps the contact data local. Its stored hash represents two yes/no answers. The only site the audit can request is the one the owner approved.
+
+**Page text** · Select `changed`. Reuse a fetch or render result as `page`, ideally `{url, status: 200, text}`. Some formatters omit HTTP status. Check the original upstream request succeeded first.
+
+| Existing integration | Fetch or render result | Company result |
+| --- | --- | --- |
+| LangChain Python | `ClawFetchFetch` or `ClawFetchRender` | `ClawFetchCompany` |
+| LlamaIndex | `fetch` or `render` tool content | `company` tool content |
+| CrewAI | `ClawFetchFetchTool` or `ClawFetchRenderTool` | `ClawFetchCompanyTool` |
+| LangChain JS | `fetchUrlTool` or `renderPageTool` | `enrichCompanyTool` |
+| Vercel AI SDK | `fetchUrl` or `renderPage` | `enrichCompany` |
+| OpenAI Agents SDK | Raw fetch or render result from the host | Raw company result from the host |
 
 The first five use [ClawFetch's adapters](https://github.com/clawfetch/integrations). These examples are independent. No ClawFetch partnership or customer adoption is implied.
 
@@ -131,7 +141,7 @@ The first five use [ClawFetch's adapters](https://github.com/clawfetch/integrati
 - On `review_required` or any error stop the dependent action. Reconcile the original attempt in the wallet. **Never sign a replacement payment automatically.** A failed or ambiguous attempt can leave this file on hold.
 - To stop future spending call `revoke_audit(file)` in Python or `revokeAudit(file)` in JavaScript. An already submitted payment cannot be recalled.
 
-The helper requires a matching price, network, USDC contract and recipient. It reserves the run in SQLite **before signing**, enforces a minimum of 24 hours between starts and at most one start per UTC date, and keeps a pending attempt blocked across restarts. Allow some time for schedule jitter. The last eligible date ends at midnight UTC. The local record contains the plan, hash when applicable, selected facts, receipt ID and a private comparison reference when supplied. It stores no payment signature. The local cap applies to this helper and file only.
+The helper accepts 65-byte and 71-byte signatures returned by an existing signer. Signature length alone says nothing about validity. Your wallet and facilitator must support your account. The helper requires a matching price, network, USDC contract and recipient. It reserves the run in SQLite **before signing**, enforces a minimum of 24 hours between starts and at most one start per UTC date, and keeps a pending attempt blocked across restarts. Allow some time for schedule jitter. The last eligible date ends at midnight UTC. The local record contains the plan, hash when applicable, selected facts, receipt ID and a private comparison reference when supplied. It stores no payment signature. The local cap applies to this helper and file only.
 
 ### Using x402 directly
 

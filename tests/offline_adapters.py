@@ -23,36 +23,43 @@ from unittest.mock import create_autospec
 origin = create_autospec(ClawFetch, instance=True, spec_set=True)
 
 
-def run(fw):
+def run(fw, source):
     t = TestDaily()
     t.setUp()
     try:
+        domain = 'plumbing.example.com'
+        args = {'domain': domain} if source == 'company' else {'url': SITE}
+        if source == 'company':
+            t.plan['mode'] = 'company'
+            t.signer.size = 71
         step.approve_audit(**t.plan)
         if fw == "langchain":
-            from langchain_clawfetch import ClawFetchFetch
+            from langchain_clawfetch import ClawFetchFetch, ClawFetchCompany, ClawFetchRender
 
-            tool = ClawFetchFetch(client=origin)
-            get = lambda: tool.invoke({"url": SITE})
+            kit = dict(fetch=ClawFetchFetch, render=ClawFetchRender, company=ClawFetchCompany)
+            tool = kit[source](client=origin)
+            get = lambda: tool.invoke(args)
             read = lambda x: x.invoke({})
         elif fw == "llamaindex":
             from llama_index.tools.clawfetch import ClawFetchToolSpec
 
             tools = ClawFetchToolSpec(client=origin).to_tool_list()
-            tool = next(x for x in tools if x.metadata.name == "fetch")
-            get = lambda: tool.call(url=SITE).content
+            tool = next(x for x in tools if x.metadata.name == source)
+            get = lambda: tool.call(**args).content
             read = lambda x: x.call().content
         elif fw == "crewai":
-            from crewai_clawfetch import ClawFetchFetchTool
+            from crewai_clawfetch import ClawFetchFetchTool, ClawFetchCompanyTool, ClawFetchRenderTool
 
-            tool = ClawFetchFetchTool(client=origin)
-            get = lambda: tool.run(url=SITE)
+            kit = dict(fetch=ClawFetchFetchTool, render=ClawFetchRenderTool, company=ClawFetchCompanyTool)
+            tool = kit[source](client=origin)
+            get = lambda: tool.run(**args)
             read = lambda x: x.run()
         elif fw == "openai":
             from agents.tool_context import ToolContext
             from agents import set_tracing_disabled
 
             set_tracing_disabled(True)
-            get = lambda: origin.fetch(SITE)
+            get = lambda: getattr(origin, source)(**args)
             read = lambda x: asyncio.run(
                 x.on_invoke_tool(
                     ToolContext(
@@ -74,16 +81,18 @@ def run(fw):
                 "text": text,
                 "status": 200,
             }
-            snapshot = get()
             if day:
                 t.now += 86400
+            origin.render.return_value = dict(title='Example', url=SITE, text=text)
+            origin.company.return_value = t.signal('company', phones=[] if day == 2 else ['+12025550101'])
+            snapshot = get()
             value = t.execute(snapshot)
             view = website_audit_result(fw, value)
             assert json.loads(read(view)) == value
             assert json.loads(read(view)) == value
             outcomes.append(value["status"])
         print(
-            fw, outcomes, t.signer.signs, t.sends, "offline, 0 USDC spent", flush=True
+            fw, source, outcomes, t.signer.signs, t.sends, "offline, 0 USDC spent", flush=True
         )
         assert (
             outcomes == ["baseline", "unchanged", "changed"]
@@ -98,4 +107,5 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit("Give at least one framework name")
     for fw in sys.argv[1:]:
-        run(fw)
+        for source in ('fetch', 'render', 'company'):
+            run(fw, source)

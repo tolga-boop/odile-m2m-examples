@@ -29,7 +29,7 @@ function fixture(t, options = {}) {
     assert.equal(q.accepts.length,1);
     assert.equal(q.extensions,undefined);
     const accepted = q.accepts[0];
-    return {x402Version:2,resource:q.resource,accepted,payload:{signature,authorization:{
+    return {x402Version:2,resource:q.resource,accepted,payload:{signature:state.signature??signature,authorization:{
       from:payer,to:accepted.payTo,nonce:'0x'+String(state.signs).padStart(64,'0'),
       value:accepted.amount,validAfter:'0',validBefore:String(Math.floor(Date.now()/1000)+300),
       ...state.bad.payload}}};
@@ -46,7 +46,7 @@ function fixture(t, options = {}) {
     state.sends++;
     if (state.lost) throw Error(signature);
     const payment = JSON.parse(Buffer.from(init.headers['PAYMENT-SIGNATURE'],'base64'));
-    assert.equal(payment.payload.signature,signature);
+    assert.equal(payment.payload.signature,state.signature??signature);
     const receipt = {success:true,network:entry.network,transaction:'0x'+String(state.sends).padStart(64,'0'),payer,amount:entry.amount};
     const result = {site,checked_at:new Date(state.stamp).toISOString(),ai_booking:state.sends===1?'online_booking':'phone_only',
       basics:{https:true,title:true,meta_description:true,structured_data:true,llms_txt:false,tel_link:state.sends===1},
@@ -184,4 +184,80 @@ test('invalid repeat site or reference stops the job',async t=>{
   tick();
   assert.equal((await run()).status,'review_required');
   assert.equal(state.sends,1);
+});
+
+
+test('the existing deployed smart account can provide its 71-byte signature',async t=>{
+  const {plan,run,tick,state}=fixture(t);
+  state.signature='0x'+'ab'.repeat(71);
+  approveAudit(plan);
+  assert.equal((await run()).status,'baseline');
+  tick();
+  assert.equal((await run()).status,'unchanged');
+  assert.equal((await run({...page,text:'Call'})).status,'changed');
+  tick();
+  assert.equal((await run({...page,text:'New'})).status,'budget_exhausted');
+  assert.deepEqual([state.signs,state.sends],[2,2]);
+});
+
+for(const [name,bad] of Object.entries({
+  short:'0x'+'ab'.repeat(64), over:'0x'+'ab'.repeat(72), odd:'0x'+'e'.repeat(141),
+  notHex:'0x'+'xz'.repeat(71), other:'0x'+'ab'.repeat(70), empty:'', notString:42
+})) test('decline an unsupported wallet response '+name,async t=>{
+  const {plan,run,state}=fixture(t);
+  state.signature=bad;
+  approveAudit(plan);
+  assert.equal((await run()).status,'review_required');
+  assert.equal((await run()).status,'review_required');
+  assert.deepEqual([state.signs,state.sends],[1,0]);
+});
+
+function paidCheck(now, more={}) {
+  return {site, final_url:site, status:200, redirected:false, checked_at:new Date(now).toISOString(),
+    settlement:{transaction:'0x'+'f'.repeat(64),network:entry.network}, booking_link_present:true,
+    phone_numbers_found:['+12025550101'],optional_audit:{url:'https://other.invalid',body:{site:'https://unapproved.invalid/'}},...more};
+}
+function company(now, more={}) {
+  return {url:site,domain:'plumbing.example.com',phones:['+12025550101'],emails:['private@example.com'],
+    fetchedAt:new Date(now).toISOString(),fetchedPages:[site],pages:{contact:site+'contact',pricing:site+'plans'},...more};
+}
+for(const mode of ['sitecheck','company']) {
+  const input=mode==='sitecheck'?paidCheck:company;
+  test(mode+': use fresh contact signals, keep data private, ignore unrelated edits',async t=>{
+    const {file,plan,run,tick,state}=fixture(t,{mode});
+    approveAudit(plan);
+    const row=await run(input(state.stamp));
+    assert.equal(row.status,'baseline');
+    tick();
+    const safety=mode==='sitecheck'?{phone_numbers_found:['+12025550103'],title:'A different title'}:
+      {phones:['+12025550103'],pages:{contact:site+'get-help',pricing:site+'changed'}};
+    assert.equal((await run(JSON.stringify(input(state.stamp,safety)))).status,'unchanged');
+    const changed=await run(input(state.stamp,mode==='sitecheck'?{booking_link_present:false}:{pages:{contact:null}}));
+    assert.equal(changed.status,'changed');
+    assert.equal(changed.review,true);
+    tick();
+    assert.equal((await run(input(state.stamp))).status,'budget_exhausted');
+    assert.deepEqual([state.signs,state.sends,state.quotes],[2,2,2]);
+    for(const s of [JSON.stringify(row),JSON.stringify(changed),readFileSync(file,'latin1')])
+      assert.doesNotMatch(s,/private@|120255501|other.invalid|unapproved.invalid|\/get-help/);
+  });
+  test(mode+': no quote or signing for stale, malformed, incomplete or unrelated input',async t=>{
+    const {state,plan,run}=fixture(t,{mode});approveAudit(plan);
+    const invalid=mode==='sitecheck'?[{site:'https://other.com/'},{final_url:'https://other.com/'},{redirected:true},
+      {status:301},{booking_link_present:'yes'},{settlement:null},{settlement:{transaction:'x',network:entry.network}},
+      {phone_numbers_found:[null]},{checked_at:'2026-11-01'}]:
+      [{url:'https://other.com/'},{domain:'other.com'},{phones:[{}]},{pages:null},{pages:{contact:'https://other.com/'}},
+        {fetchedPages:[]},{fetchedAt:'yesterday'},{status:503}];
+    for(const item of [page,null,input(state.stamp-86400000),input(state.stamp+1),...invalid.map(x=>input(state.stamp,x))])
+      await assert.rejects(run(item));
+    await assert.rejects(run('{"phones":["never-include-in-error"'),/Expected a complete JSON result/);
+    assert.deepEqual([state.signs,state.sends,state.quotes],[0,0,0]);
+  });
+}
+test('a previous changed plan does not authorize new input modes',async t=>{
+  const {state,plan,run}=fixture(t);
+  approveAudit(plan);
+  await assert.rejects(run(paidCheck(state.stamp)));
+  await assert.rejects(run(company(state.stamp)));
+  assert.equal(state.quotes,0);
 });

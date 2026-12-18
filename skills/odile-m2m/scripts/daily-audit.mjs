@@ -36,7 +36,7 @@ function validate(p) {
     p.days>=1 && p.days<=30, 'Use a fixed first UTC date and 1 to 30 days');
   check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
     p.capCents<=CENTS*p.days, 'Total cap must be a multiple of 25 cents within the window');
-  check(['changed','daily'].includes(p.mode), 'Choose changed or daily explicitly');
+  check(['changed','daily','company','sitecheck'].includes(p.mode), 'Choose changed, company, sitecheck or daily explicitly');
   return {site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
     days:p.days, capCents:p.capCents, mode:p.mode};
 }
@@ -126,7 +126,9 @@ function verifiedPayment(p,payer) {
   const now=Math.floor(Date.now()/1000);
   check(p?.x402Version===2 && p.resource?.url===URL_AUDIT && isDeepStrictEqual(p.accepted,EXPECTED) &&
     a?.from?.toLowerCase()===payer && a.to?.toLowerCase()===EXPECTED.payTo.toLowerCase() &&
-    a.value===EXPECTED.amount && hex(a.nonce,64) && hex(p.payload.signature,130) &&
+    a.value===EXPECTED.amount && hex(a.nonce,64) &&
+    // Only the tested 65-byte and deployed contract 71-byte encodings. The facilitator verifies them.
+    (hex(p.payload.signature,130) || hex(p.payload.signature,142)) &&
     /^\d+$/.test(a.validAfter) && Number(a.validAfter)<=now &&
     /^\d+$/.test(a.validBefore) && Number(a.validBefore)>now && Number(a.validBefore)<=now+300);
   return {x402Version:2,resource:{url:URL_AUDIT},accepted:structuredClone(EXPECTED),
@@ -158,15 +160,52 @@ export function compareSnapshots(previous,current) {
 }
 
 // The fetch result can suppress work. It never supplies a merchant, target, price or permission.
+function parsedJSON(value) {
+  try { return JSON.parse(value) }
+  catch { throw new Error('Expected a complete JSON result. No audit requested') }
+}
 function fingerprint(page,site) {
   check(typeof page!=='string' || page.length<=2000000,'Page too large');
-  const raw=typeof page==='string' && page.startsWith('{') ? JSON.parse(page) : page;
+  const raw=typeof page==='string' && page.startsWith('{') ? parsedJSON(page) : page;
   const text=typeof raw==='string' ? raw.match(/^# [^\r\n]*\nURL: ([^\r\n]+)\n\n([\s\S]+)$/) : null;
   const url=text?text[1]:raw?.url, content=text?text[2]:raw?.text;
   check(homepage(url)===site && (raw?.status===undefined || raw.status===200) &&
     typeof content==='string' && content.trim() && content.length<=2000000,
     'Pass a successful fetch of the approved homepage');
   return createHash('sha256').update(content.trim().replace(/\s+/g,' ')).digest('hex');
+}
+
+// Accept only the source the owner selected. Ignore display copy and URLs in suggested actions.
+// Compare presence, never retain a contact value. The trusted host verifies the original response.
+function contactHash(input,{site,mode},now) {
+  const reason='Pass a complete, recent result for the approved homepage and source';
+  check(typeof input!=='string' || input.length<=2000000,reason);
+  const r=typeof input==='string'?parsedJSON(input):input;
+  check(r && typeof r==='object' && !Array.isArray(r),reason);
+  const company=mode==='company', when=company?r.fetchedAt:r.checked_at;
+  check(typeof when==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(when),reason);
+  const stamp=Date.parse(when);
+  check(Number.isFinite(stamp) && new Date(stamp).toISOString()===when.replace(/(\d\d:\d\d:\d\d)Z$/,'$1.000Z')
+    && now-stamp<DAY && stamp<=now,reason);
+  const phones=company?r.phones:r.phone_numbers_found;
+  check(Array.isArray(phones) && phones.length<=(company?200:5) &&
+    phones.every(x=>typeof x==='string' && x.length<=200 && /\d/.test(x)),reason);
+  let link;
+  if(company) {
+    check(homepage(r.url)===site && r.domain===new URL(site).hostname.replace(/^www\./,'') &&
+      (r.status===undefined || r.status===200) && Array.isArray(r.fetchedPages) &&
+      r.fetchedPages.length>=1 && r.fetchedPages.length<=3 && r.fetchedPages.includes(r.url) &&
+      r.pages && typeof r.pages==='object' && !Array.isArray(r.pages),reason);
+    const path=r.pages.contact;
+    check(path===null || (typeof path==='string' && path.length<=2048 && path.startsWith(site) &&
+      path.length>site.length && !/[\\\s]/.test(path)),reason);
+    link=path!==null;
+  } else {
+    check(homepage(r.site)===site && homepage(r.final_url)===site && r.status===200 && r.redirected===false &&
+      r.settlement?.network===BASE && hex(r.settlement.transaction,64) && typeof r.booking_link_present==='boolean',reason);
+    link=r.booking_link_present;
+  }
+  return createHash('sha256').update(mode+':'+Number(phones.length>0)+':'+Number(link)).digest('hex');
 }
 
 function readPlan(db) {
@@ -189,7 +228,8 @@ function eligible(db,page,reserve=false,expected) {
   if ((prior.length+1)*CENTS>plan.capCents) return stopped('budget_exhausted');
   const last=prior[0];
   if (last && now-last.started<DAY) return stopped('too_soon');
-  const hash=plan.mode==='changed'?fingerprint(page,plan.site):null;
+  const hash=plan.mode==='daily'?null:
+    plan.mode==='changed'?fingerprint(page,plan.site):contactHash(page,plan,now);
   if (last && hash && hash===last.page_hash) return stopped('unchanged');
   if (reserve) db.prepare('INSERT INTO runs (started,day,page_hash) VALUES (?,?,?)').run(now,utc(now),hash);
   return {plan,started:now,previous:last?JSON.parse(last.snapshot):null,spent_cents:(prior.length+1)*CENTS};

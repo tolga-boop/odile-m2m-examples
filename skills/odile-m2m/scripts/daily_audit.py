@@ -59,7 +59,7 @@ def _plan(site, payer, firstDay, days, capCents, mode):
            and 1 <= days <= 30, 'Use a fixed UTC date and 1 to 30 days')
     _check(type(capCents) is int and CENTS <= capCents <= days*CENTS and capCents % CENTS == 0,
            'Total cap must be a multiple of 25 cents within the window')
-    _check(mode in ('daily', 'changed'), 'Choose daily or changed explicitly')
+    _check(mode in ('daily', 'changed', 'company', 'sitecheck'), 'Choose daily, changed, company or sitecheck explicitly')
     return dict(site=_home(site), payer=payer.lower(), firstDay=firstDay, days=days, capCents=capCents, mode=mode)
 
 
@@ -153,7 +153,9 @@ def _payment(p, payer):
     now = _now() // 1000
     _check(p['x402Version'] == 2 and p['resource']['url'] == URL and p['accepted'] == TERMS
            and a['from'].lower() == payer and a['to'].lower() == TERMS['payTo'].lower()
-           and a['value'] == TERMS['amount'] and _hex(a['nonce'], 64) and _hex(p['payload']['signature'], 130)
+           and a['value'] == TERMS['amount'] and _hex(a['nonce'], 64)
+           # Tested 65-byte and deployed contract 71-byte encodings. The facilitator verifies them.
+           and (_hex(p['payload']['signature'], 130) or _hex(p['payload']['signature'], 142))
            and all(re.fullmatch('[0-9]+', a[k]) for k in ['validAfter', 'validBefore'])
            and int(a['validAfter']) <= now < int(a['validBefore']) <= now + 300)
     auth = {k: a[k] for k in ('from', 'to', 'value', 'validAfter', 'validBefore', 'nonce')}
@@ -184,11 +186,18 @@ def compare_snapshots(previous, current):
             if previous.get(k) is not None and current.get(k) is not None and previous[k] != current[k]}
 
 
+def _source_json(value):
+    try:
+        return json.loads(value)
+    except (ValueError, RecursionError):
+        raise ValueError('Expected a complete JSON result. No audit requested') from None
+
+
 def _fingerprint(page, site):
     if isinstance(page, str):
         _check(len(page) <= 2_000_000)
         if page.startswith('{'):
-            page = json.loads(page)
+            page = _source_json(page)
         else:
             m = re.fullmatch(r'# [^\r\n]*\nURL: ([^\r\n]+)\n\n(.+)', page, re.S)
             _check(m, 'Expected ClawFetch page text or a fetch result')
@@ -197,6 +206,42 @@ def _fingerprint(page, site):
            and isinstance(page.get('text'), str) and 0 < len(page['text']) <= 2_000_000 and page['text'].strip(),
            'Pass a successful fetch of the approved homepage')
     return hashlib.sha256(' '.join(page['text'].split()).encode()).hexdigest()
+
+
+def _contact_hash(page, plan, now):
+    # Compare presence only. No contact value, suggested URL or response copy reaches the wallet.
+    reason = 'Pass a complete, recent result for the approved homepage and source'
+    if isinstance(page, str):
+        _check(len(page) <= 2_000_000, reason)
+        page = _source_json(page)
+    _check(isinstance(page, dict), reason)
+    mode, site = plan['mode'], plan['site']
+    company = mode == 'company'
+    when = page.get('fetchedAt' if company else 'checked_at')
+    _check(isinstance(when, str) and re.fullmatch(
+        r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?Z', when), reason)
+    stamp = round(datetime.fromisoformat(when.replace('Z', '+00:00')).timestamp()*1000)
+    _check(now-stamp < DAY and stamp <= now, reason)
+    phones = page.get('phones' if company else 'phone_numbers_found')
+    _check(isinstance(phones, list) and len(phones) <= (200 if company else 5) and all(
+        isinstance(x, str) and len(x) <= 200 and re.search('[0-9]', x) for x in phones), reason)
+    if company:
+        fetched, pages = page.get('fetchedPages'), page.get('pages')
+        _check(_home(page.get('url')) == site and
+               page.get('domain') == site[8:-1].removeprefix('www.') and page.get('status', 200) == 200 and
+               isinstance(fetched, list) and 1 <= len(fetched) <= 3 and page['url'] in fetched and
+               isinstance(pages, dict) and 'contact' in pages, reason)
+        path = pages['contact']
+        _check(path is None or (isinstance(path, str) and len(site) < len(path) <= 2048 and
+                                path.startswith(site) and not re.search(r'[\\\s]', path)), reason)
+        link = path is not None
+    else:
+        receipt = page.get('settlement')
+        link = page.get('booking_link_present')
+        _check(_home(page.get('site')) == site and _home(page.get('final_url')) == site and
+               page.get('status') == 200 and page.get('redirected') is False and isinstance(receipt, dict) and
+               receipt.get('network') == BASE and _hex(receipt.get('transaction'), 64) and type(link) is bool, reason)
+    return hashlib.sha256(f'{mode}:{int(bool(phones))}:{int(link)}'.encode()).hexdigest()
 
 
 def _read(db):
@@ -225,7 +270,11 @@ def _eligible(file, page, reserve_for=None):
             return dict(status='budget_exhausted', charged=False)
         if prior and now - prior[0]['started'] < DAY:
             return dict(status='too_soon', charged=False)
-        digest = _fingerprint(page, plan['site']) if plan['mode'] == 'changed' else None
+        digest = None
+        if plan['mode'] == 'changed':
+            digest = _fingerprint(page, plan['site'])
+        elif plan['mode'] in ('company', 'sitecheck'):
+            digest = _contact_hash(page, plan, now)
         if digest and prior and prior[0]['page_hash'] == digest:
             return dict(status='unchanged', charged=False)
         if reserve_for:
