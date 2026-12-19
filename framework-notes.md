@@ -4,6 +4,8 @@ These invoke real framework tool objects locally, without asking a model to choo
 
 ## Website research
 
+[Agent402](daily-audit.md#agent402-research) can supply a numbered homepage citation to an owner-approved JavaScript job. The local test runs without funds using a synthetic report and simulated payments.
+
 [OpenClaw 2026.12.12](daily-audit.md#openclaw) installed the skill from a pinned Git commit in a clean workspace. The CLI marked it eligible and visible to the model. Both offline demos ran from the installed directory. We did not use a paid model, a wallet or a running Gateway.
 
 [Compare a booking path before acting](daily-audit.md). The Python and JS exercises use installed framework adapters, local HTTP fixtures and a fake signer. No payment or schedule. The paid host example requires owner approval and a separate x402 wallet.

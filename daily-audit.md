@@ -139,6 +139,26 @@ Give the agent only the summary. Keep the job ID, job, page, payment leg and com
 
 If you already have a [trusted AgentCash MCP client](https://agentcash.dev/docs/tools/fetch) connected to your application, the JavaScript example [can reuse it](#use-an-existing-agentcash-connection). Keep the wallet in the application that runs the job. A cloud session cannot use a wallet that lives only on another machine. A retailer's blocked page is a reason to stop. This audit checks business websites for booking access and related signals. It does not read product prices, check inventory or work around blocked sites.
 
+## Agent402 research
+
+Use this when a recurring research job needs to know whether a business still accepts online appointments. A mention in a report cannot prove the booking path still exists. This optional JavaScript integration checks the approved homepage when it appears as a numbered citation in a fresh [Agent402 report](https://github.com/MikeyPetrillo/Agent402/blob/de5ac7090fd26d19c0f3bf5b1bcc6b03bc9c4eeb/src/tools/research-deep-kit.js#L444-L451). It runs in your application. Agent402 has no role in authorizing payments to Odile.
+
+During owner setup use a new private file, the exact HTTPS homepage and mode `agent402` in the existing `approveAudit` example. For a two-check pilot choose seven days and `capCents: 50`. Keep the wallet and authorization outside model tools. Existing permissions stay unchanged.
+
+In the trusted completion handler of your existing booking research job, record the completion time once. Pass the parsed result of a successful research, research-pro, research-max or market-brief call. Never refresh the timestamp on replay.
+
+```js
+import {runAudit} from './skills/odile-m2m/scripts/daily-audit.mjs'
+
+export async function afterBookingResearch({file, client, result, completedAt}) {
+  return runAudit({file, client, page: {result, completedAt}})
+}
+```
+
+Use the host’s UTC epoch milliseconds for `completedAt`. The helper rejects results older than ten minutes. It ignores URLs in titles and snippets. Only an exact homepage in the structured sources with a matching [1]-style reference in the report body qualifies. Paths, query strings and other hosts skip the check. A match permits a baseline or recheck even when the report text is unchanged. Each costs 0.25 USDC in addition to your existing research costs. The helper waits at least 24 hours between purchases and stops at the cap or expiry. Check `review` before taking action. No booking is made.
+
+Run the offline fixture with `node --test --test-name-pattern Agent402 tests/daily-audit.test.mjs`. The fixture uses simulated receipts. No live Agent402 purchase is required.
+
 ## Pick the signal your job already has
 
 Keep the URL, permission, budget, wallet and payment code in your trusted application. Pass only the completed result to your agent. Repeated tool calls read the same result for free.

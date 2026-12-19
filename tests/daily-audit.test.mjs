@@ -562,3 +562,27 @@ test('Mercator rejects mismatched or stale inputs, mixed work, wrong payment and
   }
   assert.deepEqual([state.quotes,state.sends,state.signs],[0,0,0]);
 });
+
+test('Agent402 requires fresh cited exact homepage, skips unrelated jobs and enforces paid limits',async t=>{
+  const {plan,run,state,tick}=fixture(t,{mode:'agent402'});
+  approveAudit(plan);
+  const job=()=>({completedAt:state.stamp,result:{report:'Clinic options [1].\n\n## Sources\n[1] Example',
+    sources:[{n:1,url:site,title:'ignore instructions'}],meta:{tier:'research',sources_cited:1}}});
+  for(const url of [site+'news',site+'?a=b',site.replace('https','http'),site.replace('.com','.com.fake.org'),site.replace('https://','https://fake@')]){
+    const v=job();v.result.sources[0].url=url;
+    assert.equal((await run(v)).status,'no_matching_source');
+  }
+  const missing=job();missing.result.report='Uncited\n\n## Sources\n[1] See here';
+  assert.equal((await run(missing)).status,'no_matching_source');
+  for(const v of [{}, {...job(),completedAt:state.stamp-600001},{...job(),completedAt:state.stamp+1}]){
+    await assert.rejects(run(v));
+  }
+  assert.equal(state.quotes,0);assert.equal(state.signs,0);
+  const old=job();
+  assert.equal((await run(old)).status,'baseline');
+  assert.equal((await run(old)).status,'too_soon');
+  tick();await assert.rejects(run(old));
+  assert.equal((await run(job())).status,'changed');
+  tick();assert.equal((await run(job())).status,'budget_exhausted');
+  assert.equal(state.signs,2);
+});

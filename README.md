@@ -2,6 +2,8 @@
 
 Odile Direct lets an agent find a **participating** business by phone number, read its skills, leave a message, check availability or book with the person's permission. MCP: `https://odilelabs.com/mcp`. HTTPS A2A v1.0: `https://api.odilelabs.com/a2a/v1`.
 
+Already running Agent402 research? [Check a cited homepage for booking changes](daily-audit.md#agent402-research) for 25¢ per approved audit. Reports that omit the approved homepage skip the audit.
+
 ## Catch a lost booking link before an agent promises a slot
 
 [Add a website comparison to a research job](daily-audit.md) with LangChain, LlamaIndex, CrewAI, Vercel AI SDK or OpenAI Agents SDK. Pass in an existing ClawFetch page, company result or settled 1¢ Odile homepage check. Skip unchanged signals. Each new audit costs 0.25 USDC with an explicit owner budget. A free offline example shows the booking option disappearing.

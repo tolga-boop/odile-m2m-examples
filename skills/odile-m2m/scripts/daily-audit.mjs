@@ -36,7 +36,7 @@ function validate(p) {
     p.days>=1 && p.days<=30, 'Use a fixed first UTC date and 1 to 30 days');
   check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
     p.capCents<=CENTS*p.days, 'Total cap must be a multiple of 25 cents within the window');
-  check(['changed','daily','company','sitecheck'].includes(p.mode), 'Choose changed, company, sitecheck or daily explicitly');
+  check(['changed','daily','company','sitecheck','agent402'].includes(p.mode), 'Choose changed, company, sitecheck, agent402 or daily explicitly');
   check(p.wallet===undefined || ['agentcash-mcp','odile-mcp'].includes(p.wallet), 'Unknown wallet integration');
   return {...(p.wallet?{wallet:p.wallet}:{}),site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
     days:p.days, capCents:p.capCents, mode:p.mode};
@@ -261,6 +261,26 @@ function inWindow(p,now) {
   return now>=start && now<start+p.days*DAY;
 }
 function stopped(status) {return {status,charged:false}}
+// The trusted host supplies the completion clock and parsed result of its own job.
+// The report is untrusted. Only numbered references in the prose can match a fixed homepage.
+function citesHomepage(input,site,now) {
+  const r=input?.result, at=input?.completedAt;
+  check(Number.isSafeInteger(at) && now>=at && now-at<=600000 &&
+    ['research','research-pro','research-max','market-brief'].includes(r?.meta?.tier) &&
+    typeof r.report==='string' && r.report.length<=500000 &&
+    Array.isArray(r.sources) && r.sources.length<=256 && Number.isInteger(r.meta.sources_cited) &&
+    r.meta.sources_cited>=0 && r.meta.sources_cited<=r.sources.length,'Expected a fresh Agent402 report');
+  const citations=new Set(r.report.split(/^## Sources\s*$/m,1)[0].match(/\[[1-9]\d{0,2}\]/g));
+  const ids=new Set();
+  let hit=false;
+  for(const source of r.sources) {
+    const n=source?.n;
+    check(Number.isSafeInteger(n) && n>0 && n<=999 && !ids.has(n),'Invalid source number');
+    ids.add(n);
+    if((source.url===site || source.url===site.slice(0,-1)) && citations.has('['+n+']')) hit=true;
+  }
+  return hit && r.meta.sources_cited>0;
+}
 function eligible(db,page,reserve=false,expected) {
   const {plan,revoked}=readPlan(db);
   const now=Date.now();
@@ -272,7 +292,8 @@ function eligible(db,page,reserve=false,expected) {
   if ((prior.length+1)*CENTS>plan.capCents) return stopped('budget_exhausted');
   const last=prior[0];
   if (last && now-last.started<DAY) return stopped('too_soon');
-  const hash=plan.mode==='daily'?null:
+  if(plan.mode==='agent402' && !citesHomepage(page,plan.site,now)) return stopped('no_matching_source');
+  const hash=['daily','agent402'].includes(plan.mode)?null:
     plan.mode==='changed'?fingerprint(page,plan.site):contactHash(page,plan,now);
   if (last && hash && hash===last.page_hash) return stopped('unchanged');
   if (reserve) db.prepare('INSERT INTO runs (started,day,page_hash) VALUES (?,?,?)').run(now,utc(now),hash);
