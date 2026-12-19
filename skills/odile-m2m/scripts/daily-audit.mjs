@@ -38,7 +38,7 @@ function validate(p) {
     p.days>=1 && p.days<=30, 'Use a fixed first UTC date and 1 to 30 days');
   check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
     p.capCents<=CENTS*p.days, 'Total cap must be a multiple of the selected unit price within the window');
-  check(['changed','daily','company','sitecheck','agent402'].includes(p.mode), 'Choose changed, company, sitecheck, agent402 or daily explicitly');
+  check(['changed','daily','company','sitecheck','agent402','agent402-chat'].includes(p.mode), 'Choose changed, company, sitecheck, agent402 or daily explicitly');
   check(p.wallet===undefined || ['agentcash-mcp','odile-mcp'].includes(p.wallet), 'Unknown wallet integration');
   check((p.unitPrice??'0.25')===USD, 'Price changed. A new approval is required');
   return {...(CENTS===5?{unitPrice:USD}:{}),...(p.wallet?{wallet:p.wallet}:{}),site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
@@ -295,8 +295,9 @@ function eligible(db,page,reserve=false,expected) {
   if ((prior.length+1)*CENTS>plan.capCents) return stopped('budget_exhausted');
   const last=prior[0];
   if (last && now-last.started<DAY) return stopped('too_soon');
+  if(plan.mode==='agent402-chat') check(isDeepStrictEqual(page?.[chatJob],plan),'Expected a scoped chat job');
   if(plan.mode==='agent402' && !citesHomepage(page,plan.site,now)) return stopped('no_matching_source');
-  const hash=['daily','agent402'].includes(plan.mode)?null:
+  const hash=['daily','agent402','agent402-chat'].includes(plan.mode)?null:
     plan.mode==='changed'?fingerprint(page,plan.site):contactHash(page,plan,now);
   if (last && hash && hash===last.page_hash) return stopped('unchanged');
   if (reserve) db.prepare('INSERT INTO runs (started,day,page_hash) VALUES (?,?,?)').run(now,utc(now),hash);
@@ -457,6 +458,33 @@ export async function runAudit({file,client,page,agentCash}) {
     return {status:'review_required',instruction:'Reconcile the original attempt in your wallet. Do not sign again.'};
   }
 }
+
+// For a trusted host's Agent402 metered chat job. Wallet and approval stay outside chat.
+export function agent402BookingTool({file,client,agentCash}) {
+  const {plan,revoked}=database(file,readPlan);
+  check(!revoked && plan.mode==='agent402-chat','A separate chat approval is required');
+  const name='check_booking_access';
+  const tool={type:'function',function:{name,
+    description:'Check the public booking path for '+plan.site+' only when this booking job needs fresh evidence. Costs '+USD+' USDC directly. Does not confirm appointments.',
+    parameters:{type:'object',properties:{},additionalProperties:false}}};
+  async function handle(completion) {
+    const choice=completion?.choices?.[0], calls=choice?.message?.tool_calls;
+    if(!calls?.length) return null;
+    check(completion.choices.length===1 && choice.finish_reason==='tool_calls' &&
+      choice.message.role==='assistant' && Array.isArray(calls) && calls.length===1,'Expected one tool request');
+    const [call]=calls;
+    check(call?.type==='function' && typeof call.id==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(call.id) &&
+      call.function?.name===name && typeof call.function.arguments==='string' &&
+      /^\s*\{\s*\}\s*$/.test(call.function.arguments),'Expected an empty booking tool request');
+    const result=await runAudit({file,client,agentCash,page:{[chatJob]:plan}});
+    const {status,snapshot,review}=result;
+    const content={status};
+    if(snapshot) Object.assign(content,{booking:snapshot.ai_booking,phoneLink:snapshot.tel_link,review});
+    return {role:'tool',tool_call_id:call.id,content:JSON.stringify(content)};
+  }
+  return {tool,handle};
+}
+const chatJob=Symbol('approved chat job');
 
 // Deliberately no paid CLI. Neither mode opens the plan database or loads a wallet.
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

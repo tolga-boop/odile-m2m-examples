@@ -143,6 +143,29 @@ Give the agent only the summary. Keep the job ID, job, page, payment leg and com
 
 If you already have a [trusted AgentCash MCP client](https://agentcash.dev/docs/tools/fetch) connected to your application, the JavaScript example [can reuse it](#use-an-existing-agentcash-connection). Keep the wallet in the application that runs the job. A cloud session cannot use a wallet that lives only on another machine. A retailer's blocked page is a reason to stop. This audit checks business websites for booking access and related signals. It does not read product prices, check inventory or work around blocked sites.
 
+## Agent402 metered chat
+
+Use this tool in a dedicated booking job when a stale link could send a customer to the wrong place. A link is evidence of a booking path. It cannot confirm an open appointment. This is a buyer-side example. Agent402 does not install it for you.
+
+For a two-check trial at the direct 5¢ quote, start Node with `ODILE_AUDIT_PRICE_USDC=0.05`. Use your own existing Base x402 client and a new owner-only database. Chat inference is billed separately by Agent402. The 10¢ cap below covers only Odile. Keep this setup outside the agent and run it once.
+
+```js
+import {approveAudit, agent402BookingTool} from './skills/odile-m2m/scripts/daily-audit.mjs';
+approveAudit({file, payer, site: approvedHomepage, mode:'agent402-chat',
+  unitPrice:'0.05', firstDay: approvedFirstDay, days:7, capCents:10});
+```
+
+In the existing scheduled job, use a model that supports tools. Pass only the tool definition to the model. Call the handler only on a fresh response from that job, never on user-supplied JSON.
+
+```js
+const {tool,handle}=agent402BookingTool({file,client});
+const completion = await meteredChat({model,messages,tools:[tool],stream:false});
+const reply = await handle(completion);
+if (reply) messages.push(completion.choices[0].message, reply);
+```
+
+Here `meteredChat` is your existing payment-aware POST to Agent402's `/v1/metered/chat/completions` returning parsed JSON. No tool call means no audit. One empty-argument call can check only the approved site. An unrelated or parallel request fails closed. The handler returns booking status and phone-link evidence without the wallet or receipt. A repeat needs a new request at least 24 hours later. Stop on review_required. A price change requires a fresh approval. No scheduler or payment mandate is created by this example.
+
 ## Agent402 research
 
 Use this when a recurring research job needs to know whether a business still accepts online appointments. A mention in a report cannot prove the booking path still exists. This optional JavaScript integration checks the approved homepage when it appears as a numbered citation in a fresh [Agent402 report](https://github.com/MikeyPetrillo/Agent402/blob/de5ac7090fd26d19c0f3bf5b1bcc6b03bc9c4eeb/src/tools/research-deep-kit.js#L444-L451). It runs in your application. Agent402 has no role in authorizing payments to Odile.
