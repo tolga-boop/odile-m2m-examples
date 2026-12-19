@@ -38,7 +38,7 @@ function validate(p) {
     p.days>=1 && p.days<=30, 'Use a fixed first UTC date and 1 to 30 days');
   check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
     p.capCents<=CENTS*p.days, 'Total cap must be a multiple of the selected unit price within the window');
-  check(['changed','daily','company','sitecheck','agent402','agent402-chat'].includes(p.mode), 'Choose changed, company, sitecheck, agent402 or daily explicitly');
+  check(['changed','daily','company','sitecheck','agent402','agent402-chat','agentsvc'].includes(p.mode), 'Choose changed, company, sitecheck, agent402 or daily explicitly');
   check(p.wallet===undefined || ['agentcash-mcp','odile-mcp'].includes(p.wallet), 'Unknown wallet integration');
   check((p.unitPrice??'0.25')===USD, 'Price changed. A new approval is required');
   return {...(CENTS===5?{unitPrice:USD}:{}),...(p.wallet?{wallet:p.wallet}:{}),site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
@@ -284,6 +284,33 @@ function citesHomepage(input,site,now) {
   }
   return hit && r.meta.sources_cited>0;
 }
+// Trusted buyer host supplies its own synchronous AgentSvc web-scrape response.
+// Payment metadata is a consistency check, never an authorization.
+function agentSvcSignal(input,{site,payer},now) {
+  const {success,data:d,payment:p}=input??{};
+  const reason='Expected a fresh settled AgentSvc web-scrape for the approved site';
+  check(success===true && d?.status===200 && d.truncated===false && d.url===site &&
+    typeof d.title==='string' && typeof d.markdown==='string' && d.markdown.trim() &&
+    d.markdown.length<=60000 && readablePage(d.title,d.markdown) &&
+    typeof d.fetched_at==='string' && d.fetched_at.endsWith('Z') &&
+    Date.parse(d.fetched_at)<=now && now-Date.parse(d.fetched_at)<=600000 &&
+    p?.status==='settled' && p.settled===true && p.amount_usdc===0.0015 &&
+    p.network===BASE && hex(p.transaction,64) && p.payer?.toLowerCase()===payer &&
+    Array.isArray(d.links) && d.links.length<100,reason);
+  const signals=new Set();
+  for(const l of d.links) {
+    check(typeof l?.text==='string' && l.text.length<=1024 &&
+      typeof l.href==='string' && l.href.length<=2048,reason);
+    if(/^tel:\+?[0-9 ()-]+$/i.test(l.href)) signals.add('phone');
+    if(!/\b(book(ing)?|appointments?|schedule|reserve|reservations?)\b/i.test(l.text)) continue;
+    if(!l.href.trim() || l.href.startsWith('#')) continue;
+    const u=new URL(l.href,site);
+    if(u.protocol==='https:' && !u.username && !u.password)
+      signals.add(u.origin+u.pathname);
+  }
+  return createHash('sha256').update(JSON.stringify([...signals].sort())).digest('hex');
+}
+
 function eligible(db,page,reserve=false,expected) {
   const {plan,revoked}=readPlan(db);
   const now=Date.now();
@@ -298,6 +325,7 @@ function eligible(db,page,reserve=false,expected) {
   if(plan.mode==='agent402-chat') check(isDeepStrictEqual(page?.[chatJob],plan),'Expected a scoped chat job');
   if(plan.mode==='agent402' && !citesHomepage(page,plan.site,now)) return stopped('no_matching_source');
   const hash=['daily','agent402','agent402-chat'].includes(plan.mode)?null:
+    plan.mode==='agentsvc'?agentSvcSignal(page,plan,now):
     plan.mode==='changed'?fingerprint(page,plan.site):contactHash(page,plan,now);
   if (last && hash && hash===last.page_hash) return stopped('unchanged');
   if (reserve) db.prepare('INSERT INTO runs (started,day,page_hash) VALUES (?,?,?)').run(now,utc(now),hash);

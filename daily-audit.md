@@ -143,6 +143,40 @@ Give the agent only the summary. Keep the job ID, job, page, payment leg and com
 
 If you already have a [trusted AgentCash MCP client](https://agentcash.dev/docs/tools/fetch) connected to your application, the JavaScript example [can reuse it](#use-an-existing-agentcash-connection). Keep the wallet in the application that runs the job. A cloud session cannot use a wallet that lives only on another machine. A retailer's blocked page is a reason to stop. This audit checks business websites for booking access and related signals. It does not read product prices, check inventory or work around blocked sites.
 
+## AgentSvc Web to Markdown
+
+If your job already runs [AgentSvc Web to Markdown](https://github.com/agentsvc/skills/blob/main/skills/web-to-markdown/SKILL.md) each morning, use its links to decide whether to buy a booking check. The first complete scrape triggers a baseline. Later runs skip the audit unless a booking link with an English label changes destination or a telephone link appears or disappears. Tracking parameters and ordinary text edits are ignored. This cannot confirm appointment availability.
+
+Use a separate approval file in an owner-only directory. For the temporary 5¢ price, set `ODILE_AUDIT_PRICE_USDC=0.05` before starting Node for both setup and scheduled runs. This example limits Odile to two checks in seven days. The existing scraper bills separately. Both calls use the same approved Base payer.
+
+```js
+import {approveAudit,runAudit} from './skills/odile-m2m/scripts/daily-audit.mjs';
+// Owner setup once, outside the model and scheduler.
+approveAudit({file,site:approvedHomepage,payer,mode:'agentsvc',unitPrice:'0.05',
+  firstDay:approvedFirstDay,days:7,capCents:10});
+```
+
+In your existing job, enable links and synchronous settlement on the scrape you already buy. Keep the client restricted to the approved seller, site and quote. Use the URL with a trailing slash. Do not add a second scrape.
+
+```js
+const response = await payFetch('https://agentsvc.io/api/v1/proxy/web-scrape',{
+  method:'POST', redirect:'error',
+  headers:{'Content-Type':'application/json','X-Payment-Settle':'sync'},
+  body:JSON.stringify({url:approvedHomepage,include_links:true,max_chars:60000})
+});
+if (!response.ok) throw Error('Skip this run');
+const result = await runAudit({file,client:approvedBaseClient,page:await response.json()});
+console.log(result.status);
+```
+
+Pass only the response from the trusted fetch. The script checks the settled response fields, not the blockchain. Missing links, 100 links (possible truncation), stale data, incomplete pages and price changes stop processing. Do not retry a pending payment. Keep the schedule in your existing host. No seller can activate it for you.
+
+Offline test with simulated payments from the repository root
+
+```sh
+ODILE_AUDIT_PRICE_USDC=0.05 node --test --test-name-pattern=AgentSvc tests/daily-audit.test.mjs
+```
+
 ## Agent402 metered chat
 
 Use this tool in a dedicated booking job when a stale link could send a customer to the wrong place. A link is evidence of a booking path. It cannot confirm an open appointment. This is a buyer-side example. Agent402 does not install it for you.

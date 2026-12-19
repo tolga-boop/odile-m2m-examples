@@ -5,6 +5,8 @@ description: Reach a participating business by phone number through Odile Direct
 
 # Reach a business from an agent
 
+[AgentSvc Web to Markdown](https://github.com/tolga-boop/odile-m2m-examples/blob/main/daily-audit.md#agentsvc-web-to-markdown) can reuse an existing daily scrape. An approved 5¢ baseline is followed by a new audit only on a booking or telephone link change. The trial stops when the quote changes.
+
 [Agent402 metered chat](https://github.com/tolga-boop/odile-m2m-examples/blob/main/daily-audit.md#agent402-metered-chat) can request a booking check with `agent402BookingTool`. The buyer approves one homepage and a spending cap. The direct trial costs 5¢ per check while available, then stops. Chat fees are separate.
 
 **Temporary audit price.** Check the live quote first. The standard examples use 0.25 USDC. A 0.05 USDC offer ends when Agent402 confirms standard Base eligibility or on December 26, 2026 at 14:30 UTC, whichever comes first. Router fees may be extra.

@@ -612,3 +612,29 @@ test('Agent402 metered chat: owner scope, no arguments, one paid check daily, ca
   tick();assert.equal(JSON.parse((await handle(completion())).content).status,'budget_exhausted');
   assert.equal(state.signs,2);
 });
+
+test('AgentSvc settled web-scrape checks only approved booking changes',async t=>{
+  const intro=process.env.ODILE_AUDIT_PRICE_USDC==='0.05';
+  const {plan,run,state,tick}=fixture(t,{mode:'agentsvc',...(intro?{unitPrice:'0.05',capCents:10}:{})});
+  if(intro) state.bad={quote:{amount:'50000',maxAmountRequired:'50000'},receipt:{amount:'50000'}};
+  approveAudit(plan);
+  const page=()=>({success:true,data:{url:site,status:200,title:'Clinic',markdown:'Book today',truncated:false,
+    fetched_at:new Date(state.stamp).toISOString(),links:[{text:'Book now',href:'/book?tracking=1'}]},
+    payment:{network:entry.network,settled:true,status:'settled',amount_usdc:0.0015,payer,transaction:'0x'+String(state.stamp).padStart(64,'0')}});
+  for(const mutate of [x=>x.payment.status='settling',x=>x.payment.payer='0x'+'2'.repeat(40),
+    x=>x.data.truncated=true,x=>x.data.url+='other',x=>x.data.fetched_at='2020-01-01T00:00:00Z',
+    x=>delete x.data.links,x=>x.data.links=Array(100).fill(x.data.links[0]),x=>x.payment.amount_usdc=0.005]){
+    const bad=page(); mutate(bad);await assert.rejects(run(bad));
+  }
+  assert.equal(state.quotes,0);
+  const old=page();
+  assert.equal((await run(old)).status,'baseline');
+  assert.equal((await run(old)).status,'too_soon');
+  tick();await assert.rejects(run(old));
+  const cosmetic=page();cosmetic.data.links[0].href='/book?tracking=2';
+  assert.equal((await run(cosmetic)).status,'unchanged');
+  tick();const lost=page();lost.data.links=[];
+  assert.equal((await run(lost)).status,'changed');
+  tick();assert.equal((await run(page())).status,'budget_exhausted');
+  assert.equal(state.signs,2);
+});

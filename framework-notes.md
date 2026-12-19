@@ -1,5 +1,7 @@
 # Verified framework examples
 
+[AgentSvc Web to Markdown](daily-audit.md#agentsvc-web-to-markdown) can reuse an existing daily scrape. An approved 5¢ baseline is followed by a new audit only on a booking or telephone link change. The trial stops when the quote changes.
+
 [Agent402 metered chat](daily-audit.md#agent402-metered-chat) can request a booking check with `agent402BookingTool`. The buyer approves one homepage and a spending cap. The direct trial costs 5¢ per check while available, then stops. Chat fees are separate.
 
 These invoke real framework tool objects locally, without asking a model to choose a tool. Default `--dry` uses only fixtures; `--live` is hardcoded to anonymous, free availability checks for the fictional `demo-club`. They never configure an LLM or accept credentials. CrewAI telemetry, LangChain/LangSmith tracing and OpenAI Agents tracing are disabled in their examples.
