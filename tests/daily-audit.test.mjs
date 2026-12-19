@@ -676,3 +676,33 @@ test('daily host wakes for second charge without a second invocation',async t=>{
   assert.equal(await done,'changed');
   assert.equal(state.signs,2);
 });
+
+for(const scenario of ['pair','lower limit','higher quote','lost response']) test('daily AgentCash '+scenario,async t=>{
+  const old=process.env.ODILE_AUDIT_PRICE_USDC;
+  process.env.ODILE_AUDIT_PRICE_USDC='0.05';
+  t.after(()=>{if(old===undefined) delete process.env.ODILE_AUDIT_PRICE_USDC;else process.env.ODILE_AUDIT_PRICE_USDC=old});
+  const mod=await import('../skills/odile-m2m/scripts/daily-audit.mjs?daily5');
+  const config={receipt:{amount:'50000'},metadata:{price:'$0.05'},settings:{maxAmount:0.05}};
+  const {peer,log,plan,file,state,tick}=agentCashFixture(t,config);
+  state.bad={quote:{amount:'50000',maxAmountRequired:'50000'}};
+  mod.approveAudit({...plan,mode:'daily',unitPrice:'0.05',capCents:10});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const results=[];
+  const run=()=>mod.startDailyAudit({file,agentCash:peer,onResult:r=>results.push(r.status)});
+  const done=run();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(results,['baseline']);
+  if(scenario==='lower limit')config.settings.maxAmount=0.04;
+  if(scenario==='higher quote')state.bad={};
+  if(scenario==='lost response')config.lost=true;
+  tick();t.mock.timers.tick(86400000);
+  if(['lower limit','higher quote'].includes(scenario)){
+    await assert.rejects(done);
+    assert.equal(state.paid,1);
+  }else{
+    assert.equal(await done,scenario==='pair'?'changed':'review_required');
+    tick();assert.equal(await run(),scenario==='pair'?'budget_exhausted':'review_required');
+    assert.equal(state.paid,2);
+  }
+  assert.ok(log.filter(x=>x.name==='fetch').every(x=>x.args.maxAmount===0.05 && x.args.url===url));
+});

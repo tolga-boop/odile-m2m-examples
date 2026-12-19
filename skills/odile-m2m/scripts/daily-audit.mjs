@@ -435,7 +435,7 @@ async function viaAgentCash(peer,plan,previous) {
 
 // Leave a durable pending row on any uncertainty, including a process crash. Never retry or expose a header.
 // Explicit host entry point. No approval creation, renewal, or import-time work.
-export async function startDailyAudit({file,client,signal,onResult}) {
+export async function startDailyAudit({file,client,agentCash,signal,onResult}) {
   const wait=ms=>new Promise(resolve=>{
     const finish=()=>{clearTimeout(timer);signal?.removeEventListener('abort',finish);resolve()};
     const timer=setTimeout(finish,ms);
@@ -444,10 +444,10 @@ export async function startDailyAudit({file,client,signal,onResult}) {
   });
   const {plan}=database(file,readPlan);
   check(CENTS===5 && plan.mode==='daily' && plan.capCents===10 &&
-    plan.wallet!=='agentcash-mcp' && typeof onResult==='function',
+    typeof onResult==='function',
     'Requires an existing daily two-check 5 cent plan and result handler');
   while(!signal?.aborted) {
-    const result=await runAudit({file,client,expectedPlan:plan});
+    const result=await runAudit({file,client,agentCash,expectedPlan:plan});
     if(result.status!=='too_soon') {
       await onResult(result);
       if(result.status!=='baseline' || result.spent_cents!==5) return result.status;

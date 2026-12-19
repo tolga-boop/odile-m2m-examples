@@ -1,6 +1,6 @@
 # Did the booking link disappear?
 
-A trusted buyer host can call `startDailyAudit` for two preapproved 5¢ checks at least 24 hours apart. The host must stay running or resume with the same approval file. No renewal.
+A trusted buyer host with AgentCash 0.17.1 or a Base signer can call `startDailyAudit` for two preapproved 5¢ checks at least 24 hours apart. The host must stay running or resume with the same approval file. No renewal.
 
 Set `ODILE_AUDIT_PRICE_USDC=0.05` before starting Node. Use the owner setup below once with mode `daily`, unitPrice `'0.05'`, capCents 10, a window covering both checks and a Base client (default direct HTTP or `odile-mcp`). Never create approval in a scheduled task.
 
@@ -8,6 +8,12 @@ Set `ODILE_AUDIT_PRICE_USDC=0.05` before starting Node. Use the owner setup belo
 import {startDailyAudit} from './skills/odile-m2m/scripts/daily-audit.mjs';
 // Supply your existing private approval file, wallet client and local handler.
 await startDailyAudit({file, client, signal, onResult: saveReportLocally});
+```
+
+For an existing AgentCash 0.17.1 host, use the same 10¢ daily plan with wallet `'agentcash-mcp'` and pass only that connection. The existing wallet needs permission for this specific plan. Keep the approval file between sessions. The separate 25¢ change-triggered example below is incompatible with this runner.
+
+```js
+await startDailyAudit({file, agentCash: connectedPeer, signal, onResult: saveReportLocally});
 ```
 
 Start inside the approved window. The first eligible run signs immediately. Local eligibility checks repeat every 15 minutes. Aborting the signal ends future polling, while an in-flight payment may complete. Revoke the approval to prevent future runs across restarts. Stop for review on errors or ambiguous settlement. A changed quote fails before signing. Never recreate the file to retry.
