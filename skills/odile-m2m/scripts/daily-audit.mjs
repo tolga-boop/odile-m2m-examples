@@ -7,10 +7,12 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 const URL_AUDIT = 'https://api.odilelabs.com/a2a/v1/x402/audit';
-const DAY = 86400000, CENTS = 25;
+const USD = process.env.ODILE_AUDIT_PRICE_USDC ?? '0.25';
+if (!['0.05','0.25'].includes(USD)) throw new Error('Invalid audit unit price');
+const DAY = 86400000, CENTS = USD==='0.05'?5:25;
 const BASE = 'eip155:8453';
 const EXPECTED = {
-  scheme:'exact', network:BASE, amount:'250000', maxTimeoutSeconds:300,
+  scheme:'exact', network:BASE, amount:String(CENTS*10000), maxTimeoutSeconds:300,
   asset:'0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo:'0x7EDDA47eBbA72189D0c26B75728DAECb72cD10fF',
   extra:{ name:'USD Coin', version:'2' },
 };
@@ -35,10 +37,11 @@ function validate(p) {
   check(Number.isFinite(start) && utc(start)===p.firstDay && Number.isInteger(p.days) &&
     p.days>=1 && p.days<=30, 'Use a fixed first UTC date and 1 to 30 days');
   check(Number.isInteger(p.capCents) && p.capCents>=CENTS && p.capCents%CENTS===0 &&
-    p.capCents<=CENTS*p.days, 'Total cap must be a multiple of 25 cents within the window');
+    p.capCents<=CENTS*p.days, 'Total cap must be a multiple of the selected unit price within the window');
   check(['changed','daily','company','sitecheck','agent402'].includes(p.mode), 'Choose changed, company, sitecheck, agent402 or daily explicitly');
   check(p.wallet===undefined || ['agentcash-mcp','odile-mcp'].includes(p.wallet), 'Unknown wallet integration');
-  return {...(p.wallet?{wallet:p.wallet}:{}),site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
+  check((p.unitPrice??'0.25')===USD, 'Price changed. A new approval is required');
+  return {...(CENTS===5?{unitPrice:USD}:{}),...(p.wallet?{wallet:p.wallet}:{}),site:homepage(p.site), payer:p.payer.toLowerCase(), firstDay:p.firstDay,
     days:p.days, capCents:p.capCents, mode:p.mode};
 }
 
@@ -73,7 +76,7 @@ export function approveAudit({file,...input}) {
     db.exec('CREATE TABLE authorization (id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);'+
       'CREATE TABLE runs (started INTEGER PRIMARY KEY, day TEXT UNIQUE NOT NULL, page_hash TEXT, tx TEXT UNIQUE, snapshot TEXT)');
     db.prepare('INSERT INTO authorization (id,plan) VALUES (1,?)').run(JSON.stringify(p));
-    return {...p,cost_usdc:'0.25',automatic_renewal:false};
+    return {...p,cost_usdc:USD,automatic_renewal:false};
   });
 }
 export function revokeAudit(file) {
@@ -114,7 +117,7 @@ async function boundedJSON(r) {
 // the unsigned call in an auto-paying transport. A lost or malformed paid reply stops the job.
 async function directMcp(site,payment,previous) {
   const id=crypto.randomUUID();
-  const params={name:'audit_website',arguments:{action:'buy_0_25_usdc',site}};
+  const params={name:'audit_website',arguments:{action:CENTS===5?'buy_0_05_usdc':'buy_0_25_usdc',site}};
   if(payment) params._meta={'x402/payment':payment,...(previous && {'odilelabs.com/previous':previous})};
   const r=await fetch('https://odilelabs.com/mcp/direct',{
     method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
@@ -154,7 +157,7 @@ async function quote(site,previous,send=request) {
 export async function previewAudit(site) {
   site=homepage(site);
   await quote(site);
-  return {status:'quote_only',site,network:BASE,cost_usdc:'0.25',paid:false,scheduled:false};
+  return {status:'quote_only',site,network:BASE,cost_usdc:USD,paid:false,scheduled:false};
 }
 
 function verifiedPayment(p,payer) {
@@ -397,7 +400,7 @@ async function viaAgentCash(peer,plan,previous) {
       paymentNetwork:'base',maxAmount:CENTS/100,timeout:90000}
   },undefined,{timeout:120000}));
   const receipt=settledMetadata(metadata);
-  check(metadata.price==='$0.25' && receipt.payer?.toLowerCase()===plan.payer);
+  check(metadata.price==='$'+USD && receipt.payer?.toLowerCase()===plan.payer);
   return [data,receipt];
 }
 
@@ -449,7 +452,7 @@ export async function runAudit({file,client,page,agentCash}) {
     });
     return {status:!previous?'baseline':Object.keys(changes).length?'changed':'stable',
       site:plan.site, snapshot:current, changes, review:!!changes.ai_booking || changes.tel_link?.after===false,
-      transaction:tx, cost_usdc:'0.25',spent_cents};
+      transaction:tx, cost_usdc:USD,spent_cents};
   } catch {
     return {status:'review_required',instruction:'Reconcile the original attempt in your wallet. Do not sign again.'};
   }
@@ -467,7 +470,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     else throw Error();
     console.log(JSON.stringify(result,null,2));
   } catch {
-    console.error('Use --demo or --preview https://example.com/ with the live 0.25 USDC quote available.');
+    console.error('Use --demo or --preview https://example.com/ with the selected USDC quote available.');
     process.exitCode=1;
   }
 }

@@ -18,14 +18,18 @@ from pathlib import Path
 
 URL = 'https://api.odilelabs.com/a2a/v1/x402/audit'
 BASE = 'eip155:8453'
-TERMS = dict(scheme='exact', network=BASE, amount='250000', maxTimeoutSeconds=300,
+USD = os.environ.get('ODILE_AUDIT_PRICE_USDC', '0.25')
+if USD not in ('0.05', '0.25'):
+    raise ValueError('Invalid audit unit price')
+CENTS = 5 if USD == '0.05' else 25
+TERMS = dict(scheme='exact', network=BASE, amount=str(CENTS*10000), maxTimeoutSeconds=300,
              asset='0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
              payTo='0x7EDDA47eBbA72189D0c26B75728DAECb72cD10fF',
              extra={'name': 'USD Coin', 'version': '2'})
 BASICS = ('https', 'title', 'meta_description', 'structured_data', 'llms_txt', 'tel_link')
 BOOKING = ('online_booking', 'request_form', 'phone_only')
 DAY = 86_400_000
-CENTS = 25
+
 
 
 def _now():
@@ -53,14 +57,15 @@ def _home(site):
     return site.rstrip('/') + '/'
 
 
-def _plan(site, payer, firstDay, days, capCents, mode):
+def _plan(site, payer, firstDay, days, capCents, mode, unitPrice="0.25"):
+    _check(unitPrice == USD, "A new price requires new approval")
     _check(_hex(payer, 40) and int(payer, 16), 'Expected buyer public Base address')
     _check(date.fromisoformat(firstDay).isoformat() == firstDay and type(days) is int
            and 1 <= days <= 30, 'Use a fixed UTC date and 1 to 30 days')
     _check(type(capCents) is int and CENTS <= capCents <= days*CENTS and capCents % CENTS == 0,
-           'Total cap must be a multiple of 25 cents within the window')
+           'Total cap must be a multiple of the selected unit price within the window')
     _check(mode in ('daily', 'changed', 'company', 'sitecheck'), 'Choose daily, changed, company or sitecheck explicitly')
-    return dict(site=_home(site), payer=payer.lower(), firstDay=firstDay, days=days, capCents=capCents, mode=mode)
+    return dict(site=_home(site), payer=payer.lower(), firstDay=firstDay, days=days, capCents=capCents, mode=mode, **({"unitPrice": USD} if CENTS == 5 else {}))
 
 
 @contextmanager
@@ -86,14 +91,14 @@ def _db(file, create=False):
         db.close()
 
 
-def approve_audit(*, file, site, payer, first_day, days, cap_cents, mode):
+def approve_audit(*, file, site, payer, first_day, days, cap_cents, mode, unitPrice="0.25"):
     """One-time owner setup. Never expose to an agent or call from its job."""
-    p = _plan(site, payer, first_day, days, cap_cents, mode)
+    p = _plan(site, payer, first_day, days, cap_cents, mode, unitPrice)
     with _db(file, create=True) as db:
         db.execute('CREATE TABLE authorization (id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)')
         db.execute('CREATE TABLE runs (started INTEGER PRIMARY KEY, day TEXT UNIQUE NOT NULL, page_hash TEXT, tx TEXT UNIQUE, snapshot TEXT)')
         db.execute('INSERT INTO authorization (id,plan) VALUES (1,?)', (json.dumps(p),))
-    return dict(p, cost_usdc='0.25', automatic_renewal=False)
+    return dict(p, cost_usdc=USD, automatic_renewal=False)
 
 
 def revoke_audit(file):
@@ -145,7 +150,7 @@ def _quote(site, previous=None):
 def preview_audit(site):
     site = _home(site)
     _quote(site)
-    return dict(status='quote_only', site=site, network=BASE, cost_usdc='0.25', paid=False, scheduled=False)
+    return dict(status='quote_only', site=site, network=BASE, cost_usdc=USD, paid=False, scheduled=False)
 
 
 def _payment(p, payer):
@@ -337,7 +342,7 @@ def run_audit(*, file, client, page=None):
         return dict(status=('baseline' if not reserved['previous'] else 'changed' if changes else 'stable'),
                     site=plan['site'], snapshot=current, changes=changes, transaction=tx,
                     review='ai_booking' in changes or changes.get('tel_link', {}).get('after') is False,
-                    cost_usdc='0.25', spent_cents=reserved['spent_cents'])
+                    cost_usdc=USD, spent_cents=reserved['spent_cents'])
     except Exception:
         # The reservation survives process death, a refusal or an ambiguous payment. Never sign a replacement.
         return dict(status='review_required', instruction='Reconcile the original attempt in your wallet. Do not sign again.')
@@ -357,4 +362,4 @@ if __name__ == '__main__':
         try:
             print(json.dumps(preview_audit(args.preview), indent=2))
         except Exception:
-            parser.error('Could not validate this site or the live 0.25 USDC quote. Nothing signed.')
+            parser.error('Could not validate this site or the selected USDC quote. Nothing signed.')

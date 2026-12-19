@@ -5,6 +5,10 @@ description: Reach a participating business by phone number through Odile Direct
 
 # Reach a business from an agent
 
+**Temporary audit price.** Check the live quote first. The standard examples use 0.25 USDC. A 0.05 USDC offer ends when Agent402 confirms standard Base eligibility or on December 26, 2026 at 14:30 UTC, whichever comes first. Router fees may be extra.
+
+For the direct 5¢ quote, set `ODILE_AUDIT_PRICE_USDC=0.05` before starting the example and use a fresh approval file. Include `unitPrice: '0.05'` in JavaScript or `unitPrice='0.05'` in Python when approving. Use a cap of 5 cents for one day. Keep the same environment for each run. A price mismatch stops the job. A new approval is required to switch prices.
+
 Read live capabilities and prices at https://odilelabs.com/a2a before making a cost claim.
 Businesses participate through an Odile line or verified listing; a phone number alone does not guarantee coverage.
 

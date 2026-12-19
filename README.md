@@ -1,5 +1,9 @@
 # Reach a business from your agent
 
+**Temporary audit price.** Check the live quote first. The standard examples use 0.25 USDC. A 0.05 USDC offer ends when Agent402 confirms standard Base eligibility or on December 26, 2026 at 14:30 UTC, whichever comes first. Router fees may be extra.
+
+For the direct 5¢ quote, set `ODILE_AUDIT_PRICE_USDC=0.05` before starting the example and use a fresh approval file. Include `unitPrice: '0.05'` in JavaScript or `unitPrice='0.05'` in Python when approving. Use a cap of 5 cents for one day. Keep the same environment for each run. A price mismatch stops the job. A new approval is required to switch prices.
+
 Odile Direct lets an agent find a **participating** business by phone number, read its skills, leave a message, check availability or book with the person's permission. MCP: `https://odilelabs.com/mcp`. HTTPS A2A v1.0: `https://api.odilelabs.com/a2a/v1`.
 
 Already running Agent402 research? [Check a cited homepage for booking changes](daily-audit.md#agent402-research) for 25¢ per approved audit. Reports that omit the approved homepage skip the audit.
