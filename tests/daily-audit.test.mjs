@@ -638,3 +638,41 @@ test('AgentSvc settled web-scrape checks only approved booking changes',async t=
   tick();assert.equal((await run(page())).status,'budget_exhausted');
   assert.equal(state.signs,2);
 });
+
+test('daily host uses one approval for two 5c runs across restarts',async t=>{
+  const oldPrice=process.env.ODILE_AUDIT_PRICE_USDC; process.env.ODILE_AUDIT_PRICE_USDC="0.05";
+  t.after(()=>{if(oldPrice===undefined)delete process.env.ODILE_AUDIT_PRICE_USDC;else process.env.ODILE_AUDIT_PRICE_USDC=oldPrice});
+  const {startDailyAudit,approveAudit:approve}=await import('../skills/odile-m2m/scripts/daily-audit.mjs?daily5');
+  const {file,plan,client,state,tick}=fixture(t,{mode:'daily',unitPrice:'0.05',capCents:10});
+  state.bad={quote:{amount:'50000',maxAmountRequired:'50000'},receipt:{amount:'50000'}};
+  approve(plan);
+  const results=[];
+  const run=async()=>{
+    const ac=new AbortController();
+    const timer=setTimeout(()=>ac.abort(),100);
+    try {return await startDailyAudit({file,client,signal:ac.signal,onResult:r=>results.push(r.status)})}
+    finally {clearTimeout(timer)}
+  };
+  await run();tick(23);await run();assert.equal(state.signs,1);
+  tick(1);await run();tick();await run();
+  assert.deepEqual(results,['baseline','changed','budget_exhausted']);
+  assert.equal(state.signs,2);
+});
+
+test('daily host wakes for second charge without a second invocation',async t=>{
+  const old=process.env.ODILE_AUDIT_PRICE_USDC;
+  process.env.ODILE_AUDIT_PRICE_USDC='0.05';
+  t.after(()=>{if(old===undefined) delete process.env.ODILE_AUDIT_PRICE_USDC;else process.env.ODILE_AUDIT_PRICE_USDC=old});
+  const mod=await import('../skills/odile-m2m/scripts/daily-audit.mjs?daily5');
+  const {file,plan,client,state,tick}=fixture(t,{mode:'daily',unitPrice:'0.05',capCents:10});
+  state.bad={quote:{amount:'50000',maxAmountRequired:'50000'},receipt:{amount:'50000'}};
+  mod.approveAudit(plan);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const results=[];
+  const done=mod.startDailyAudit({file,client,onResult:r=>results.push(r.status)});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(results,['baseline']);
+  tick();t.mock.timers.tick(86400000);
+  assert.equal(await done,'changed');
+  assert.equal(state.signs,2);
+});

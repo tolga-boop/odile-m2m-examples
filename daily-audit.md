@@ -1,5 +1,17 @@
 # Did the booking link disappear?
 
+A trusted buyer host can call `startDailyAudit` for two preapproved 5¢ checks at least 24 hours apart. The host must stay running or resume with the same approval file. No renewal.
+
+Set `ODILE_AUDIT_PRICE_USDC=0.05` before starting Node. Use the owner setup below once with mode `daily`, unitPrice `'0.05'`, capCents 10, a window covering both checks and a Base client (default direct HTTP or `odile-mcp`). Never create approval in a scheduled task.
+
+```js
+import {startDailyAudit} from './skills/odile-m2m/scripts/daily-audit.mjs';
+// Supply your existing private approval file, wallet client and local handler.
+await startDailyAudit({file, client, signal, onResult: saveReportLocally});
+```
+
+Start inside the approved window. The first eligible run signs immediately. Local eligibility checks repeat every 15 minutes. Aborting the signal ends future polling, while an in-flight payment may complete. Revoke the approval to prevent future runs across restarts. Stop for review on errors or ambiguous settlement. A changed quote fails before signing. Never recreate the file to retry.
+
 **Temporary audit price.** Check the live quote first. The standard examples use 0.25 USDC. A 0.05 USDC offer ends when Agent402 confirms standard Base eligibility or on December 26, 2026 at 14:30 UTC, whichever comes first. Router fees may be extra.
 
 For the direct 5¢ quote, set `ODILE_AUDIT_PRICE_USDC=0.05` before starting the example and use a fresh approval file. Include `unitPrice: '0.05'` in JavaScript or `unitPrice='0.05'` in Python when approving. Use a cap of 5 cents for one day. Keep the same environment for each run. A price mismatch stops the job. A new approval is required to switch prices.

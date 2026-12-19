@@ -1,5 +1,7 @@
 # Reach a business from your agent
 
+A trusted buyer host can call `startDailyAudit` for two preapproved 5¢ checks at least 24 hours apart. The host must stay running or resume with the same approval file. No renewal.
+
 [AgentSvc Web to Markdown](daily-audit.md#agentsvc-web-to-markdown) can reuse an existing daily scrape. An approved 5¢ baseline is followed by a new audit only on a booking or telephone link change. The trial stops when the quote changes.
 
 [Agent402 metered chat](daily-audit.md#agent402-metered-chat) can request a booking check with `agent402BookingTool`. The buyer approves one homepage and a spending cap. The direct trial costs 5¢ per check while available, then stops. Chat fees are separate.
